@@ -1,4 +1,4 @@
-name: Windows Build, Test, and Package
+name: Build, Test, and Package
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  package:
+  windows:
     runs-on: windows-2025-vs2026
     timeout-minutes: 30
     defaults:
@@ -76,5 +76,63 @@ jobs:
           path: |
             src/build/vs2026/packages/*.zip
             src/build/vs2026/packages/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Report tools and check the SDK
+        run: |
+          # Check the SDK under the Xcode that the preset pins, not xcode-select's choice.
+          python3 -I - <<'EOF'
+          import json
+          import os
+          import subprocess
+          import sys
+
+          presets = json.load(open("CMakePresets.json"))
+          base = next(p for p in presets["configurePresets"] if p["name"] == "macos-base")
+          developer = base["environment"]["DEVELOPER_DIR"]
+          target = base["cacheVariables"]["CMAKE_OSX_DEPLOYMENT_TARGET"]
+          environment = dict(os.environ, DEVELOPER_DIR=developer)
+
+          def output(*command):
+              return subprocess.check_output(command, env=environment, text=True).strip()
+
+          for command in (["sw_vers"], ["xcodebuild", "-version"], ["cmake", "--version"],
+                          ["ninja", "--version"], ["git", "--version"], ["/bin/bash", "--version"]):
+              print(f"$ {' '.join(command)}\n{output(*command)}\n", flush=True)
+          print(f"Python {sys.version}")
+
+          sdk = output("xcrun", "--sdk", "macosx", "--show-sdk-version")
+          print(f"macOS SDK {sdk} under {developer}; deployment target {target}")
+
+          def numeric(version):
+              return tuple(int(part) for part in version.split("."))
+
+          if numeric(sdk) < numeric(target):
+              sys.exit(f"macOS SDK {sdk} is older than the deployment target {target}")
+          EOF
+
+      - name: Build, test, and package
+        run: cmake --workflow --preset macos-package
+
+      - name: Upload ZIP and checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: np-macos-arm64
+          path: |
+            src/build/macos-ci/packages/*.zip
+            src/build/macos-ci/packages/*.sha256
           if-no-files-found: error
           compression-level: 0

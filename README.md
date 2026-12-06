@@ -45,6 +45,26 @@ shows version information.  The seven-character Git revision has a `-dev`
 suffix when the checkout contains uncommitted changes or untracked files at
 build time. Git-ignored files do not count.
 
+### Installing a Release
+
+Each [release](https://github.com/kippesp/normpath/releases) provides an
+unsigned ZIP and its SHA-256 checksum file for each platform:
+`np-v<version>-windows-x64.zip` and `np-v<version>-macos-arm64.zip`. Each ZIP
+contains the executable, `README.md`, and `LICENSE`. The macOS executable
+requires macOS 26.5 or later on Apple silicon.
+
+The browser marks a downloaded ZIP as quarantined, and extraction carries the
+mark to `np`. Gatekeeper refuses to run the unsigned, unnotarized executable
+until the mark is removed. On macOS, from the download directory:
+
+```sh
+shasum -a 256 -c np-v<version>-macos-arm64.zip.sha256
+unzip np-v<version>-macos-arm64.zip -d np-v<version>
+xattr -d com.apple.quarantine np-v<version>/np
+```
+
+Then copy the executable to a directory on your `PATH`.
+
 ### Building and Testing
 
 The project uses C++23. Follow [Building and

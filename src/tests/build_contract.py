@@ -106,8 +106,9 @@ def identity(args):
             version = run(str(executable), "--version")
             build_revision = revision[:7] + (b"-dev" if dev else b"")
             platform = b"macOS" if args.system_name == "Darwin" else b"Windows"
-            expected = (b"np - Path Normalizer for " + platform + b" (ver. 1.1.0 - "
-                        + build_revision + b")\nhttps://github.com/kippesp/normpath\n")
+            expected = (b"np - Path Normalizer for " + platform + b" (ver. "
+                        + args.project_version.encode() + b" - " + build_revision
+                        + b")\nhttps://github.com/kippesp/normpath\n")
             require(version == expected,
                     f"Incorrect version output: {version!r}")
             require(revision in header.read_bytes(),
@@ -175,7 +176,7 @@ def main():
     identity_parser.add_argument("--architecture", default="")
     identity_parser.add_argument("--deployment", default="")
     for option in ("source", "cmake", "git", "generator", "system-name",
-                   "compiler", "config", "work"):
+                   "compiler", "config", "project-version", "work"):
         identity_parser.add_argument(f"--{option}", required=True)
     args = parser.parse_args()
     if args.command == "manifests":

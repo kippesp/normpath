@@ -160,6 +160,15 @@
       }
     },
     {
+      "name": "macos-ci",
+      "displayName": "macOS AppleClang Ninja Release for CI: Ninja from PATH and the selected Xcode's macOS SDK",
+      "inherits": "macos-release",
+      "cacheVariables": {
+        "CMAKE_MAKE_PROGRAM": null,
+        "CMAKE_OSX_SYSROOT": "macosx"
+      }
+    },
+    {
       "name": "xcode",
       "displayName": "macOS Xcode multi-config AppleClang",
       "generator": "Xcode",
@@ -310,6 +319,12 @@
       "configurePreset": "macos-tidy"
     },
     {
+      "name": "macos-ci",
+      "displayName": "Build macos-ci",
+      "inherits": "macos-build-base",
+      "configurePreset": "macos-ci"
+    },
+    {
       "name": "xcode-debug",
       "displayName": "Build xcode-debug",
       "inherits": "macos-build-base",
@@ -443,6 +458,12 @@
       "configurePreset": "macos-tidy"
     },
     {
+      "name": "macos-ci",
+      "displayName": "Test macos-ci",
+      "inherits": "macos-test-base",
+      "configurePreset": "macos-ci"
+    },
+    {
       "name": "xcode-debug",
       "displayName": "Test xcode-debug",
       "inherits": "macos-test-base",
@@ -469,6 +490,11 @@
       "displayName": "Package Visual Studio 2026 Release as an unsigned ZIP with SHA-256",
       "configurePreset": "vs2026",
       "configurations": ["Release"]
+    },
+    {
+      "name": "macos-package",
+      "displayName": "Package macOS arm64 Release as an unsigned ZIP with SHA-256",
+      "configurePreset": "macos-ci"
     }
   ],
   "workflowPresets": [
@@ -513,6 +539,28 @@
         {
           "type": "package",
           "name": "vs2026-package"
+        }
+      ]
+    },
+    {
+      "name": "macos-package",
+      "displayName": "Configure, build, test, and package macOS arm64 Release",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "macos-ci"
+        },
+        {
+          "type": "build",
+          "name": "macos-ci"
+        },
+        {
+          "type": "test",
+          "name": "macos-ci"
+        },
+        {
+          "type": "package",
+          "name": "macos-package"
         }
       ]
     },

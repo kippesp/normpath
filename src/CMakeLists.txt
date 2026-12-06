@@ -269,6 +269,7 @@ if(BUILD_TESTING)
     --ninja "${CMAKE_MAKE_PROGRAM}"
     --sdk "${CMAKE_OSX_SYSROOT}" --architecture "${CMAKE_OSX_ARCHITECTURES}"
     --deployment "${CMAKE_OSX_DEPLOYMENT_TARGET}"
+    --project-version "${PROJECT_VERSION}"
     --work "${CMAKE_CURRENT_BINARY_DIR}/identity-fixture-$<CONFIG>")
   set_tests_properties(git_identity_refresh PROPERTIES TIMEOUT 180)
   if(WIN32 AND NP_ENABLE_COVERAGE)

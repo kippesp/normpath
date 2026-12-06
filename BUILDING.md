@@ -172,3 +172,24 @@ The exact installed tool versions, workflow results and remaining acceptance
 work are recorded in the implementation plan in the documentation worktree.
 Interactive pasting of values containing control bytes remains untested;
 script parsing and PTY input/EOF do not establish that behavior.
+
+### macOS Package and CI
+
+The `macos-package` workflow configures, builds and tests the `macos-ci`
+Release preset, then writes `np-v<version>-macos-arm64.zip` and its `.sha256`
+file to `src/build/macos-ci/packages/`. The ZIP contains `np`, `README.md`
+and `LICENSE`. The executable carries only the linker's ad hoc signature.
+
+```sh
+cmake --workflow --preset macos-package
+```
+
+`macos-ci` inherits `macos-release` with two changes: CMake finds Ninja on
+PATH, and `CMAKE_OSX_SYSROOT` is `macosx`, so `xcrun` selects the macOS SDK of
+the Xcode in the preset's `DEVELOPER_DIR`. The compiler, architecture and
+deployment target are unchanged.
+
+The `macos` job in `.github/workflows/build.yml` runs this workflow on the
+GitHub `macos-26` image and uploads the `np-macos-arm64` artifact. Before
+building, it reports the tool versions and fails if the SDK under the preset's
+`DEVELOPER_DIR` is older than the deployment target.

@@ -31,14 +31,12 @@ jobs:
       BUILD_RUN_ID: ${{ inputs.run_id }}
       RELEASE_TAG: ${{ inputs.tag }}
     steps:
-      - name: Validate build and tag, retrieve package, and verify checksum
+      - name: Validate build and tag
         shell: python
         run: |
           import base64
-          import hashlib
           import json
           import os
-          from pathlib import Path
           import re
           import subprocess
 
@@ -69,20 +67,36 @@ jobs:
           version = re.search(r"project\(np\s+VERSION\s+(\d+\.\d+\.\d+)\b", cmake)
           if not version or tag != f"v{version[1]}":
               raise SystemExit("The release tag does not match the built project version")
+          print(f"Validated build {run_id} of commit {commit} for {tag}")
 
-          subprocess.run([
-              "gh", "run", "download", run_id, "--repo", repo,
-              "--name", "np-windows-x64", "--dir", "packages",
-          ], check=True)
-          package = Path("packages") / f"np-{tag}-windows-x64.zip"
-          checksum = package.with_suffix(".zip.sha256")
-          if set(Path("packages").iterdir()) != {package, checksum}:
-              raise SystemExit("Expected exactly the versioned ZIP and its checksum")
-          expected = checksum.read_text().strip().split()
-          if (len(expected) != 2 or expected[1].lstrip("*") != package.name
-                  or hashlib.sha256(package.read_bytes()).hexdigest() != expected[0].lower()):
-              raise SystemExit("Package checksum verification failed")
-          print(f"Verified {package.name} from commit {commit}")
+      - name: Retrieve packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          for artifact in np-windows-x64 np-macos-arm64; do
+            gh run download "$BUILD_RUN_ID" --repo "$GH_REPO" --name "$artifact" --dir packages
+          done
+
+      - name: Verify package names and checksums
+        shell: python
+        run: |
+          import hashlib
+          import os
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          directory = Path("packages")
+          packages = [directory / f"np-{tag}-{platform}.zip"
+                      for platform in ("windows-x64", "macos-arm64")]
+          checksums = [package.with_suffix(".zip.sha256") for package in packages]
+          if set(directory.iterdir()) != {*packages, *checksums}:
+              raise SystemExit("Expected exactly the versioned ZIP and checksum for each platform")
+          for package, checksum in zip(packages, checksums):
+              expected = checksum.read_text().strip().split()
+              if (len(expected) != 2 or expected[1].lstrip("*") != package.name
+                      or hashlib.sha256(package.read_bytes()).hexdigest() != expected[0].lower()):
+                  raise SystemExit(f"Checksum verification failed for {package.name}")
+              print(f"Verified {package.name}")
 
       - name: Create draft release for browser review
         shell: bash
@@ -91,6 +105,8 @@ jobs:
           gh release create "$RELEASE_TAG" \
             "packages/np-$RELEASE_TAG-windows-x64.zip" \
             "packages/np-$RELEASE_TAG-windows-x64.zip.sha256" \
+            "packages/np-$RELEASE_TAG-macos-arm64.zip" \
+            "packages/np-$RELEASE_TAG-macos-arm64.zip.sha256" \
             --repo "$GH_REPO" --verify-tag --draft \
             --title "np ${RELEASE_TAG#v}" --generate-notes
           release_url=$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json url --jq .url)

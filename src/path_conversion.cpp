@@ -1,5 +1,7 @@
 #include "path_conversion.h"
 
+#include "path_contracts.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>

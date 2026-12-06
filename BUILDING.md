@@ -1,6 +1,7 @@
 # Building and Testing np
 
 Use Visual Studio 2022 or 2026 to build, test, and package np for Windows x64.
+For native Mac command-line and Xcode workflows, see [macOS builds](#macos-builds).
 Run commands from `src/`; paths in this document are relative to the
 repository root. Every `vs2022` preset has a `vs2026` counterpart; substitute
 throughout.
@@ -91,3 +92,83 @@ or `Release`.
 | `src\build\clang-coverage\coverage\Debug\` | `report.txt` and `html\index.html` |
 
 For a clean rebuild, delete `src\build\<preset>\` and rerun its workflow.
+
+## macOS Builds
+
+Build the native Mac executable with Ninja or an Xcode-generated project.
+The presets select AppleClang explicitly for Ninja and the Xcode developer
+directory for both generators. They use C++23 and preserve Windows builds as
+separate configurations.
+
+The tested setup is macOS 26.7.1 on arm64, Xcode 26.5 (AppleClang 21 and
+macOS SDK 26.5), CMake/CTest 4.4.3, Ninja 1.13.2 and Xcode's Python 3.9.6. The
+presets expect Xcode at `/Applications/Xcode.app` and Ninja at
+`/opt/local/bin/ninja`. They select arm64 and a deployment target of 26.5;
+that setting does not establish runtime support on earlier macOS versions.
+Git and Python 3 are required for the test workflows. Catch2 uses the existing
+pinned source selection: a prepared override, explicit repository, local
+`GIT_DEP_REPOS_CACHE` repository, or upstream acquisition.
+
+Run these commands from `src/`, with CMake 4.4.3 on PATH. Each workflow
+configures, builds and runs the applicable CTest suites, stopping on failure:
+
+```sh
+cmake --workflow --preset macos-debug
+cmake --workflow --preset macos-release
+cmake --workflow --preset xcode-debug
+cmake --workflow --preset xcode-release
+```
+
+| Setup | Executable, relative to the repository root |
+| --- | --- |
+| Ninja Debug | `src/build/macos-debug/np` |
+| Ninja Release | `src/build/macos-release/np` |
+| Xcode Debug | `src/build/xcode/Debug/np` |
+| Xcode Release | `src/build/xcode/Release/np` |
+
+The Xcode workflows share one generated project. To build and test a selected
+configuration separately, use its build and test presets:
+
+```sh
+cmake --preset xcode
+cmake --build --preset xcode-debug
+ctest --preset xcode-debug
+```
+
+Open `src/build/xcode/np.xcodeproj` to work in Xcode. The command-line workflows
+above exercise that generator through `xcodebuild`; their CTest registration
+uses the executable for the selected configuration. The eight native CTest
+suites cover codec, quoting, conversion, shared streams, CLI byte fixtures
+(`cli`), Bash round trips (`cli_shells`), native terminal and failure cases
+(`cli_streams`), and Git identity refresh. Windows retains its own shell,
+console and manifest suites.
+
+To run just the Mac executable suites after a Debug build:
+
+```sh
+ctest --preset macos-debug -R '^cli' --output-on-failure
+```
+
+`cli_shells` uses `/bin/bash` 3.2.57 with `--noprofile --norc -c` and `LC_ALL=C`,
+checking argument count and exact bytes for controlled fixtures. It removes shell
+startup environment overrides. It does not paste output into a terminal.
+`cli_streams` uses a canonical PTY for non-ASCII input and native EOF, with
+echo disabled and signal characters treated as content so received Ctrl+Z can
+be tested. Real pipes cover partial writes and a nonblocking read error after
+partial input. Separate test executables substitute startup failure and an
+allocation exception at existing boundaries; the product has no injection
+switch. Each child wait is bounded, and each CLI suite has a 60-second CTest
+limit. Reads after child exit rely on these executables not starting
+descendants that inherit the output pipes.
+
+Run `cmake --workflow --preset macos-tidy` for analysis of shared and Mac-only
+C++ sources. This preset uses LLVM clang-tidy 23.1.1 at
+`$HOME/usr/opt/llvm-23.1.1/bin/clang-tidy` with the selected Apple headers and
+compiler resource directory. For formatting, put clang-format 23.1.1 on PATH
+and run `cmake --build build/macos-debug --target format-check` after configuring
+the Debug tree. The formatting target checks files without rewriting them.
+
+The exact installed tool versions, workflow results and remaining acceptance
+work are recorded in the implementation plan in the documentation worktree.
+Interactive pasting of values containing control bytes remains untested;
+script parsing and PTY input/EOF do not establish that behavior.

@@ -33,3 +33,7 @@ SortIncludes:
   Enabled: true
 SpaceBeforeCpp11BracedList: true
 Standard:        Latest
+---
+# git-clang-format includes JSON; this repository's formatter checks C++ only.
+Language:        Json
+DisableFormat:   true

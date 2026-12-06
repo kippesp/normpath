@@ -1,4 +1,4 @@
-"""Executable contracts: embedded UTF-8 manifests and Git identity refresh."""
+"""Executable contracts: Windows manifests and cross-platform Git identity."""
 
 import argparse
 from pathlib import Path
@@ -67,12 +67,23 @@ def identity(args):
         build = fixture / "build"
         configure = [args.cmake, "-S", str(source), "-B", str(build),
                      "-G", args.generator, "-DBUILD_TESTING=OFF",
-                     "-DNP_ENABLE_ASAN=OFF", "-DNP_ENABLE_UBSAN=OFF",
-                     f"-DCMAKE_BUILD_TYPE={args.config}"]
+                     "-DNP_ENABLE_ASAN=OFF", "-DNP_ENABLE_UBSAN=OFF"]
+        if args.generator != "Xcode":
+            configure.append(f"-DCMAKE_BUILD_TYPE={args.config}")
         if args.generator.startswith("Visual Studio"):
             configure.extend(["-A", "x64"])
             if args.toolset:
                 configure.extend(["-T", args.toolset])
+        elif args.system_name == "Darwin":
+            if args.generator != "Xcode":
+                configure.append(f"-DCMAKE_CXX_COMPILER={args.compiler}")
+                if args.ninja:
+                    configure.append(f"-DCMAKE_MAKE_PROGRAM={args.ninja}")
+            for name, value in (("CMAKE_OSX_SYSROOT", args.sdk),
+                                ("CMAKE_OSX_ARCHITECTURES", args.architecture),
+                                ("CMAKE_OSX_DEPLOYMENT_TARGET", args.deployment)):
+                if value:
+                    configure.append(f"-D{name}={value}")
         else:
             configure.extend([f"-DCMAKE_CXX_COMPILER={args.compiler}",
                               "-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc",
@@ -80,15 +91,22 @@ def identity(args):
         run(*configure)
         command = [args.cmake, "--build", str(build), "--config", args.config,
                    "--target", "np_exe"]
-        executable = build / args.config / "np.exe" if args.generator.startswith(
-            "Visual Studio") else build / "np.exe"
+        if args.generator.startswith("Visual Studio"):
+            executable = build / args.config / "np.exe"
+        elif args.generator == "Xcode":
+            executable = build / args.config / "np"
+        elif args.system_name == "Darwin":
+            executable = build / "np"
+        else:
+            executable = build / "np.exe"
         header = build / "generated/version.h"
 
         def verify(revision, dev=False):
             run(*command)
             version = run(str(executable), "--version")
             build_revision = revision[:7] + (b"-dev" if dev else b"")
-            expected = (b"np - Path Normalizer for Windows (ver. 1.1.0 - "
+            platform = b"macOS" if args.system_name == "Darwin" else b"Windows"
+            expected = (b"np - Path Normalizer for " + platform + b" (ver. 1.1.0 - "
                         + build_revision + b")\nhttps://github.com/kippesp/normpath\n")
             require(version == expected,
                     f"Incorrect version output: {version!r}")
@@ -108,9 +126,12 @@ def identity(args):
         # No configure between HEAD changes: exercise the real build dependency.
         verify(second)
         second_time = header.stat().st_mtime_ns
+        second_binary_time = executable.stat().st_mtime_ns
         verify(second)
         require(header.stat().st_mtime_ns == second_time,
                 "Unchanged header rewritten")
+        require(executable.stat().st_mtime_ns == second_binary_time,
+                "Unchanged binary rebuilt")
 
         untracked = fixture / "untracked.txt"
         untracked.write_text("new file\n", encoding="utf-8")
@@ -149,7 +170,12 @@ def main():
     manifest_parser.add_argument("--test", required=True, action="append")
     identity_parser = commands.add_parser("identity")
     identity_parser.add_argument("--toolset", default="")
-    for option in ("source", "cmake", "git", "generator", "compiler", "config", "work"):
+    identity_parser.add_argument("--ninja", default="")
+    identity_parser.add_argument("--sdk", default="")
+    identity_parser.add_argument("--architecture", default="")
+    identity_parser.add_argument("--deployment", default="")
+    for option in ("source", "cmake", "git", "generator", "system-name",
+                   "compiler", "config", "work"):
         identity_parser.add_argument(f"--{option}", required=True)
     args = parser.parse_args()
     if args.command == "manifests":

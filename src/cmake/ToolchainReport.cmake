@@ -8,6 +8,11 @@ if(CMAKE_GENERATOR_PLATFORM OR CMAKE_GENERATOR_TOOLSET)
 endif()
 message(STATUS "np generator: ${_np_generator}")
 message(STATUS "np linker: ${CMAKE_LINKER}")
+if(APPLE)
+  message(STATUS
+    "np macOS: SDK=${CMAKE_OSX_SYSROOT}; architectures=${CMAKE_OSX_ARCHITECTURES}; deployment=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+  return()
+endif()
 
 if(CMAKE_GENERATOR MATCHES "^Visual Studio ")
   set(_np_toolset

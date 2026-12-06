@@ -1,4 +1,5 @@
 #include "standard_streams.h"
+#include "stream_platform.h"
 
 #include <Windows.h>
 #include <io.h>
@@ -109,6 +110,8 @@ int runInteractiveDriver()
 
 int main(int a_argc, char* a_argv[])
 {
+  if (!np::prepareProcess())
+    return 2;
   try
   {
 #ifdef __clang__

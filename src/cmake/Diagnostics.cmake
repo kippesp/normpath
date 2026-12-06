@@ -18,6 +18,10 @@ function(_np_diagnostic_options output_variable)
          # -Wcovered-switch-default. -Wswitch-enum still reports an omitted
          # enumerator whether or not a default label exists.
          -Wno-switch-default)
+    if(CMAKE_GENERATOR STREQUAL "Xcode")
+      # Xcode names DerivedSources include directories before creating them.
+      list(APPEND _options -Wno-missing-include-dirs)
+    endif()
   endif()
   set("${output_variable}" "${_options}" PARENT_SCOPE)
 endfunction()
@@ -25,12 +29,25 @@ endfunction()
 # The executable path stays cached; its version is queried once per configure,
 # so a reconfigure after selecting another executable reports the new one.
 if(NP_ENABLE_TIDY)
+  if(APPLE AND NOT CMAKE_GENERATOR STREQUAL "Ninja")
+    message(FATAL_ERROR "macOS clang-tidy requires the Ninja compile commands")
+  endif()
   find_program(NP_CLANG_TIDY_EXECUTABLE NAMES clang-tidy REQUIRED)
   execute_process(
     COMMAND "${NP_CLANG_TIDY_EXECUTABLE}" --version
     OUTPUT_VARIABLE _np_tidy_version
     OUTPUT_STRIP_TRAILING_WHITESPACE)
   message(STATUS "clang-tidy: ${NP_CLANG_TIDY_EXECUTABLE}: ${_np_tidy_version}")
+  if(APPLE)
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-resource-dir
+      RESULT_VARIABLE _np_resource_result
+      OUTPUT_VARIABLE NP_APPLE_CLANG_RESOURCE_DIR
+      OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT _np_resource_result EQUAL 0 OR
+       NOT IS_DIRECTORY "${NP_APPLE_CLANG_RESOURCE_DIR}")
+      message(FATAL_ERROR "Could not locate AppleClang resources for clang-tidy")
+    endif()
+  endif()
 endif()
 
 function(np_apply_diagnostics target)
@@ -45,8 +62,21 @@ function(np_apply_diagnostics target)
     # clang-tidy reads --header-filter as a regular expression.
     string(REGEX REPLACE "([][.*+?^$(){}|\\\\])" "\\\\\\1" _source_pattern
            "${PROJECT_SOURCE_DIR}")
-    set_property(
-      TARGET "${target}" PROPERTY CXX_CLANG_TIDY
-      "${NP_CLANG_TIDY_EXECUTABLE};--config-file=${PROJECT_SOURCE_DIR}/.clang-tidy;--header-filter=^${_source_pattern}/")
+    set(_tidy_command "${NP_CLANG_TIDY_EXECUTABLE}"
+      "--config-file=${PROJECT_SOURCE_DIR}/.clang-tidy"
+      "--header-filter=^${_source_pattern}/")
+    if(APPLE)
+      # The selected LLVM tidy needs the Apple SDK's libc++ and Clang resources
+      # alongside the AppleClang compile command.
+      string(REGEX REPLACE "([][.*+?^$(){}|\\\\])" "\\\\\\1" _binary_pattern
+             "${PROJECT_BINARY_DIR}")
+      list(APPEND _tidy_command
+        "--exclude-header-filter=^${_binary_pattern}/_deps/"
+        "--extra-arg-before=-nostdinc++"
+        "--extra-arg-before=-stdlib=libc++"
+        "--extra-arg-before=-isystem${CMAKE_OSX_SYSROOT}/usr/include/c++/v1"
+        "--extra-arg-before=-resource-dir=${NP_APPLE_CLANG_RESOURCE_DIR}")
+    endif()
+    set_property(TARGET "${target}" PROPERTY CXX_CLANG_TIDY "${_tidy_command}")
   endif()
 endfunction()

@@ -1,18 +1,26 @@
 cmake_minimum_required(VERSION 4.2.5)
 
-# Set before project() and dependencies so all targets share the CRT.
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+  # Set before project() and dependencies so all Windows targets share the CRT.
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 project(np VERSION 1.1.0 LANGUAGES CXX)
 include(cmake/ToolchainReport.cmake)
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 set_property(GLOBAL PROPERTY PREDEFINED_TARGETS_FOLDER support/generated)
 
-if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "^(MSVC|Clang)$")
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Windows|Darwin)$")
+  message(FATAL_ERROR "np supports Windows and macOS targets only")
+endif()
+if(WIN32 AND NOT CMAKE_CXX_COMPILER_ID MATCHES "^(MSVC|Clang)$")
   message(FATAL_ERROR "np requires Windows with MSVC or GNU-style Clang")
 endif()
-if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND
+if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND
    NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU")
   message(FATAL_ERROR "Use clang++ with the GNU-style frontend")
+endif()
+if(APPLE AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+  message(FATAL_ERROR "The macOS build requires AppleClang")
 endif()
 if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build configuration" FORCE)
@@ -43,6 +51,9 @@ endfunction()
 
 # link.exe and lld-link merge manifest sources; a resource here would duplicate ID 1.
 function(np_embed_manifest target)
+  if(NOT WIN32)
+    return()
+  endif()
   add_dependencies("${target}" np_project_identity)
   if(CMAKE_CXX_COMPILER_LINKER_FRONTEND_VARIANT STREQUAL "MSVC")
     target_sources("${target}" PRIVATE "${PROJECT_BINARY_DIR}/generated/np.manifest")
@@ -52,10 +63,24 @@ function(np_embed_manifest target)
   endif()
 endfunction()
 # Every configuration compiles the generated VERSIONINFO resource.
-enable_language(RC)
+if(WIN32)
+  enable_language(RC)
+  set(_np_output_sources path_output_windows.cpp path_conversion.h
+    path_conversion.cpp shell_detection.h shell_detection.cpp)
+  set(_np_stream_platform_source stream_platform_windows.cpp)
+else()
+  set(_np_output_sources path_output_macos.cpp mac_path_conversion.h
+    mac_path_conversion.cpp url_codec.h url_codec.cpp shell_literal.h
+    shell_literal.cpp)
+  set(_np_stream_platform_source stream_platform_macos.cpp)
+endif()
 
-add_executable(np_exe main.cpp path_conversion.h path_conversion.cpp
-  shell_detection.h shell_detection.cpp standard_streams.h standard_streams.cpp)
+set(_np_product_sources main.cpp application.h application.cpp
+  path_output.h path_contracts.h ${_np_output_sources}
+  standard_streams.h standard_streams.cpp stream_failure.h stream_platform.h
+  ${_np_stream_platform_source} utf8.h utf8.cpp)
+add_executable(np_exe ${_np_product_sources})
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${_np_product_sources})
 set_target_properties(np_exe PROPERTIES OUTPUT_NAME np)
 np_apply_checks(np_exe)
 np_add_project_identity(np_exe)
@@ -85,93 +110,168 @@ if(BUILD_TESTING)
   endforeach()
 
   set(CMAKE_FOLDER support/tests)
-  add_executable(np_build_tests tests/build_contract_tests.cpp)
-  target_link_libraries(np_build_tests PRIVATE Catch2::Catch2WithMain)
-  np_apply_checks(np_build_tests)
-  np_embed_manifest(np_build_tests)
-  add_test(NAME build_contract COMMAND np_build_tests)
+  if(WIN32)
+    add_executable(np_build_tests tests/build_contract_tests.cpp)
+    target_link_libraries(np_build_tests PRIVATE Catch2::Catch2WithMain)
+    np_apply_checks(np_build_tests)
+    np_embed_manifest(np_build_tests)
+    add_test(NAME build_contract COMMAND np_build_tests)
 
-  add_executable(np_path_tests tests/path_conversion_tests.cpp
-    path_conversion.h path_conversion.cpp)
-  target_include_directories(np_path_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-  target_link_libraries(np_path_tests PRIVATE Catch2::Catch2WithMain)
-  np_apply_checks(np_path_tests)
-  np_embed_manifest(np_path_tests)
-  add_test(NAME path_conversion COMMAND np_path_tests)
+    add_executable(np_path_tests tests/path_conversion_tests.cpp
+      path_contracts.h path_conversion.h path_conversion.cpp)
+    target_include_directories(np_path_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(np_path_tests PRIVATE Catch2::Catch2WithMain)
+    np_apply_checks(np_path_tests)
+    np_embed_manifest(np_path_tests)
+    add_test(NAME path_conversion COMMAND np_path_tests)
 
-  add_executable(np_stream_tests tests/standard_streams_tests.cpp
-    standard_streams.h standard_streams.cpp)
-  target_include_directories(np_stream_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-  target_link_libraries(np_stream_tests PRIVATE Catch2::Catch2WithMain)
-  np_apply_checks(np_stream_tests)
-  np_embed_manifest(np_stream_tests)
-  add_test(NAME standard_streams COMMAND np_stream_tests)
+    add_executable(np_stream_tests tests/standard_streams_main.cpp tests/standard_streams_tests.cpp
+      standard_streams.h standard_streams.cpp stream_failure.h
+      stream_platform.h stream_platform_windows.cpp utf8.h utf8.cpp)
+    target_include_directories(np_stream_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(np_stream_tests PRIVATE Catch2::Catch2)
+    np_apply_checks(np_stream_tests)
+    np_embed_manifest(np_stream_tests)
+    add_test(NAME standard_streams COMMAND np_stream_tests)
 
-  add_executable(np_stream_console_driver tests/standard_streams_console_driver.cpp
-    standard_streams.h standard_streams.cpp)
-  target_include_directories(np_stream_console_driver PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-  np_apply_checks(np_stream_console_driver)
-  np_embed_manifest(np_stream_console_driver)
+    add_executable(np_stream_console_driver tests/standard_streams_console_driver.cpp
+      standard_streams.h standard_streams.cpp stream_failure.h
+      stream_platform.h stream_platform_windows.cpp utf8.h utf8.cpp)
+    target_include_directories(np_stream_console_driver PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    np_apply_checks(np_stream_console_driver)
+    np_embed_manifest(np_stream_console_driver)
 
-  add_executable(np_shell_tests tests/shell_detection_tests.cpp
-    shell_detection.h shell_detection.cpp)
-  target_include_directories(np_shell_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-  target_link_libraries(np_shell_tests PRIVATE Catch2::Catch2WithMain)
-  np_apply_checks(np_shell_tests)
-  np_embed_manifest(np_shell_tests)
-  add_test(NAME shell_detection COMMAND np_shell_tests)
+    add_executable(np_shell_tests tests/shell_detection_tests.cpp
+      shell_detection.h shell_detection.cpp)
+    target_include_directories(np_shell_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(np_shell_tests PRIVATE Catch2::Catch2WithMain)
+    np_apply_checks(np_shell_tests)
+    np_embed_manifest(np_shell_tests)
+    add_test(NAME shell_detection COMMAND np_shell_tests)
 
-  add_executable(np_shell_detection_driver tests/shell_detection_driver.cpp
-    shell_detection.h shell_detection.cpp)
-  target_include_directories(np_shell_detection_driver PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-  np_apply_checks(np_shell_detection_driver)
-  np_embed_manifest(np_shell_detection_driver)
+    add_executable(np_shell_detection_driver tests/shell_detection_driver.cpp
+      shell_detection.h shell_detection.cpp)
+    target_include_directories(np_shell_detection_driver PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    np_apply_checks(np_shell_detection_driver)
+    np_embed_manifest(np_shell_detection_driver)
 
-  find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  add_test(NAME cli COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_tests.py"
-    --product "$<TARGET_FILE:np_exe>"
-    --version-string "${PROJECT_VERSION}"
-    --address-sanitizer "$<IF:${NP_ASAN_CONDITION},on,off>")
-  set_tests_properties(cli PROPERTIES TIMEOUT 60)
-  add_test(NAME cli_shells COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/shell_integration.py"
-    --product "$<TARGET_FILE:np_exe>"
-    --driver "$<TARGET_FILE:np_shell_detection_driver>")
-  set_tests_properties(cli_shells PROPERTIES TIMEOUT 120)
-  add_test(NAME standard_streams_console COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/console_integration.py"
-    --driver "$<TARGET_FILE:np_stream_console_driver>")
-  set_tests_properties(standard_streams_console PROPERTIES TIMEOUT 30)
-  add_test(NAME cli_console COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/console_integration.py"
-    --driver "$<TARGET_FILE:np_stream_console_driver>"
-    --product "$<TARGET_FILE:np_exe>")
-  set_tests_properties(cli_console PROPERTIES TIMEOUT 30)
-  find_program(NP_MT_EXECUTABLE NAMES mt.exe
-    HINTS
-      "$ENV{CMAKE_WINDOWS_KITS_10_DIR}"
-      "[HKEY_LOCAL_MACHINE/SOFTWARE/Microsoft/Windows Kits/Installed Roots;KitsRoot10]"
-    PATH_SUFFIXES
-      "bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/${CMAKE_VS_PLATFORM_TOOLSET_HOST_ARCHITECTURE}"
-    REQUIRED)
-  add_test(NAME executable_manifests COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_contract.py" manifests
-    --mt "${NP_MT_EXECUTABLE}" --product "$<TARGET_FILE:np_exe>"
-    --test "$<TARGET_FILE:np_build_tests>" --test "$<TARGET_FILE:np_path_tests>"
-    --test "$<TARGET_FILE:np_stream_tests>"
-    --test "$<TARGET_FILE:np_stream_console_driver>"
-    --test "$<TARGET_FILE:np_shell_tests>"
-    --test "$<TARGET_FILE:np_shell_detection_driver>")
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME cli COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_tests.py"
+      --product "$<TARGET_FILE:np_exe>"
+      --version-string "${PROJECT_VERSION}"
+      --address-sanitizer "$<IF:${NP_ASAN_CONDITION},on,off>")
+    set_tests_properties(cli PROPERTIES TIMEOUT 60)
+    add_test(NAME cli_shells COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/shell_integration.py"
+      --product "$<TARGET_FILE:np_exe>"
+      --driver "$<TARGET_FILE:np_shell_detection_driver>")
+    set_tests_properties(cli_shells PROPERTIES TIMEOUT 120)
+    add_test(NAME standard_streams_console COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/console_integration.py"
+      --driver "$<TARGET_FILE:np_stream_console_driver>")
+    set_tests_properties(standard_streams_console PROPERTIES TIMEOUT 30)
+    add_test(NAME cli_console COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/console_integration.py"
+      --driver "$<TARGET_FILE:np_stream_console_driver>"
+      --product "$<TARGET_FILE:np_exe>")
+    set_tests_properties(cli_console PROPERTIES TIMEOUT 30)
+  else()
+    add_executable(np_url_codec_tests tests/url_codec_tests.cpp
+      url_codec.h url_codec.cpp)
+    target_include_directories(np_url_codec_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(np_url_codec_tests PRIVATE Catch2::Catch2WithMain)
+    np_apply_checks(np_url_codec_tests)
+    add_test(NAME url_codec COMMAND np_url_codec_tests)
+
+    add_executable(np_shell_literal_tests tests/shell_literal_tests.cpp
+      shell_literal.h shell_literal.cpp)
+    target_include_directories(np_shell_literal_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(np_shell_literal_tests PRIVATE Catch2::Catch2WithMain)
+    np_apply_checks(np_shell_literal_tests)
+    add_test(NAME shell_literal COMMAND np_shell_literal_tests)
+
+    add_executable(np_mac_path_tests tests/mac_path_conversion_tests.cpp
+      mac_path_conversion.h mac_path_conversion.cpp url_codec.h url_codec.cpp
+      path_output.h path_output_macos.cpp shell_literal.h shell_literal.cpp
+      utf8.h utf8.cpp)
+    target_include_directories(np_mac_path_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(np_mac_path_tests PRIVATE Catch2::Catch2WithMain)
+    np_apply_checks(np_mac_path_tests)
+    add_test(NAME mac_path_conversion COMMAND np_mac_path_tests)
+
+    add_executable(np_stream_tests tests/standard_streams_main.cpp
+      tests/standard_streams_tests.cpp standard_streams.h standard_streams.cpp
+      stream_failure.h stream_platform.h stream_platform_macos.cpp utf8.h utf8.cpp)
+    target_include_directories(np_stream_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(np_stream_tests PRIVATE Catch2::Catch2)
+    np_apply_checks(np_stream_tests)
+    add_test(NAME standard_streams COMMAND np_stream_tests)
+
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME cli COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/macos_cli_tests.py"
+      --product "$<TARGET_FILE:np_exe>" --version "${PROJECT_VERSION}")
+
+    add_executable(np_startup_failure_driver main.cpp application.h
+      stream_platform.h stream_failure.h tests/startup_failure_driver.cpp)
+    target_include_directories(np_startup_failure_driver PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    np_apply_checks(np_startup_failure_driver)
+
+    add_executable(np_unexpected_failure_driver main.cpp application.h application.cpp
+      path_output.h path_output_macos.cpp path_contracts.h mac_path_conversion.h
+      shell_literal.h shell_literal.cpp tests/unexpected_failure_driver.cpp
+      standard_streams.h standard_streams.cpp stream_failure.h stream_platform.h
+      stream_platform_macos.cpp utf8.h utf8.cpp)
+    target_include_directories(np_unexpected_failure_driver PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    add_dependencies(np_unexpected_failure_driver np_project_identity)
+    np_apply_checks(np_unexpected_failure_driver)
+    foreach(driver IN ITEMS np_startup_failure_driver np_unexpected_failure_driver)
+      get_target_property(_driver_sources "${driver}" SOURCES)
+      source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${_driver_sources})
+    endforeach()
+
+    add_test(NAME cli_shells COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/macos_shell_integration.py"
+      --product "$<TARGET_FILE:np_exe>")
+    add_test(NAME cli_streams COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/macos_stream_integration.py"
+      --product "$<TARGET_FILE:np_exe>"
+      --startup-driver "$<TARGET_FILE:np_startup_failure_driver>"
+      --unexpected-driver "$<TARGET_FILE:np_unexpected_failure_driver>")
+    set_tests_properties(cli cli_shells cli_streams PROPERTIES TIMEOUT 60)
+  endif()
+  if(WIN32)
+    find_program(NP_MT_EXECUTABLE NAMES mt.exe
+      HINTS
+        "$ENV{CMAKE_WINDOWS_KITS_10_DIR}"
+        "[HKEY_LOCAL_MACHINE/SOFTWARE/Microsoft/Windows Kits/Installed Roots;KitsRoot10]"
+      PATH_SUFFIXES
+        "bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/${CMAKE_VS_PLATFORM_TOOLSET_HOST_ARCHITECTURE}"
+      REQUIRED)
+    add_test(NAME executable_manifests COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_contract.py" manifests
+      --mt "${NP_MT_EXECUTABLE}" --product "$<TARGET_FILE:np_exe>"
+      --test "$<TARGET_FILE:np_build_tests>" --test "$<TARGET_FILE:np_path_tests>"
+      --test "$<TARGET_FILE:np_stream_tests>"
+      --test "$<TARGET_FILE:np_stream_console_driver>"
+      --test "$<TARGET_FILE:np_shell_tests>"
+      --test "$<TARGET_FILE:np_shell_detection_driver>")
+  endif()
   add_test(NAME git_identity_refresh COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_contract.py" identity
     --source "${CMAKE_CURRENT_SOURCE_DIR}" --cmake "${CMAKE_COMMAND}"
     --git "${GIT_EXECUTABLE}" --generator "${CMAKE_GENERATOR}"
+    --system-name "${CMAKE_SYSTEM_NAME}"
     "--toolset=${CMAKE_GENERATOR_TOOLSET}"
     --compiler "${CMAKE_CXX_COMPILER}" --config "$<CONFIG>"
+    --ninja "${CMAKE_MAKE_PROGRAM}"
+    --sdk "${CMAKE_OSX_SYSROOT}" --architecture "${CMAKE_OSX_ARCHITECTURES}"
+    --deployment "${CMAKE_OSX_DEPLOYMENT_TARGET}"
     --work "${CMAKE_CURRENT_BINARY_DIR}/identity-fixture-$<CONFIG>")
   set_tests_properties(git_identity_refresh PROPERTIES TIMEOUT 180)
-  if(NP_ENABLE_COVERAGE)
+  if(WIN32 AND NP_ENABLE_COVERAGE)
     add_custom_target(coverage
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CollectCoverage.py"
         --ctest "${CMAKE_CTEST_COMMAND}" --build "${CMAKE_CURRENT_BINARY_DIR}"
@@ -184,9 +284,13 @@ if(BUILD_TESTING)
         --object "$<TARGET_FILE:np_shell_tests>"
         --object "$<TARGET_FILE:np_shell_detection_driver>"
         --source "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp"
+        --source "${CMAKE_CURRENT_SOURCE_DIR}/application.cpp"
+        --source "${CMAKE_CURRENT_SOURCE_DIR}/path_output_windows.cpp"
         --source "${CMAKE_CURRENT_SOURCE_DIR}/path_conversion.cpp"
         --source "${CMAKE_CURRENT_SOURCE_DIR}/shell_detection.cpp"
         --source "${CMAKE_CURRENT_SOURCE_DIR}/standard_streams.cpp"
+        --source "${CMAKE_CURRENT_SOURCE_DIR}/utf8.cpp"
+        --source "${CMAKE_CURRENT_SOURCE_DIR}/stream_platform_windows.cpp"
       DEPENDS np_exe np_build_tests np_path_tests np_stream_tests
         np_stream_console_driver np_shell_tests np_shell_detection_driver VERBATIM)
     set_property(TARGET coverage PROPERTY FOLDER support/tools)
@@ -208,7 +312,11 @@ install(FILES "${PROJECT_SOURCE_DIR}/../README.md" "${PROJECT_SOURCE_DIR}/../LIC
   DESTINATION . COMPONENT Runtime)
 
 set(CPACK_GENERATOR ZIP)
-set(CPACK_PACKAGE_FILE_NAME "np-v${PROJECT_VERSION}-windows-x64")
+if(WIN32)
+  set(CPACK_PACKAGE_FILE_NAME "np-v${PROJECT_VERSION}-windows-x64")
+else()
+  set(CPACK_PACKAGE_FILE_NAME "np-v${PROJECT_VERSION}-macos-${CMAKE_OSX_ARCHITECTURES}")
+endif()
 set(CPACK_PACKAGE_DIRECTORY "${PROJECT_BINARY_DIR}/packages")
 set(CPACK_PACKAGE_CHECKSUM SHA256)
 set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)

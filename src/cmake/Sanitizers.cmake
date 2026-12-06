@@ -157,7 +157,7 @@ function(np_apply_sanitizers target)
     target_compile_options(
       "${target}" PRIVATE
       "$<${NP_ASAN_CONDITION}:-fsanitize=address>"
-      "$<$<AND:${NP_ASAN_CONDITION},$<CXX_COMPILER_ID:Clang>>:-fsanitize-address-use-after-return=never>"
+      "$<$<AND:$<BOOL:${WIN32}>,${NP_ASAN_CONDITION},$<CXX_COMPILER_ID:Clang>>:-fsanitize-address-use-after-return=never>"
       "$<${NP_UBSAN_CONDITION}:-fsanitize=undefined>"
       "$<${NP_UBSAN_CONDITION}:-fno-sanitize-recover=undefined>"
       "$<$<OR:${NP_ASAN_CONDITION},${NP_UBSAN_CONDITION}>:-fno-omit-frame-pointer>")

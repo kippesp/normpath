@@ -3,7 +3,7 @@ include_guard(GLOBAL)
 
 option(NP_ENABLE_COVERAGE "Collect native LLVM coverage in Clang Debug" OFF)
 if(NP_ENABLE_COVERAGE)
-  if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR
+  if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR
      NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU" OR
      CMAKE_CONFIGURATION_TYPES OR NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     message(FATAL_ERROR "Coverage requires GNU-style Clang and single-config Debug")

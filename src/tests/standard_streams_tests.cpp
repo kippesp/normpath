@@ -1,19 +1,38 @@
 #include "standard_streams.h"
 
-#include <Windows.h>
-#include <fcntl.h>
-#include <io.h>
+#ifndef _WIN32
+  #include "stream_platform.h"
+#endif
+
+#ifdef _WIN32
+  #include <Windows.h>
+  #include <fcntl.h>
+  #include <io.h>
+#else
+  #include <algorithm>
+  #include <cerrno>
+  #include <signal.h>  // NOLINT(modernize-deprecated-headers): sigaction is POSIX.
+  #include <stdio.h>  // NOLINT(modernize-deprecated-headers): funopen is native.
+  #include <sys/signal.h>
+  #include <unistd.h>
+#endif
 
 #include <array>
-#include <atomic>
-#include <chrono>
-#include <cstdint>
+#ifdef _WIN32
+  #include <atomic>
+  #include <chrono>
+#endif
+#ifdef _WIN32
+  #include <cstdint>
+#endif
 #include <cstdio>
 #include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
-#include <thread>
+#ifdef _WIN32
+  #include <thread>
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -33,6 +52,9 @@ struct CloseFile {
   }
 };
 
+using File = std::unique_ptr<std::FILE, CloseFile>;
+
+#ifdef _WIN32
 struct CloseWinHandle {
   void operator()(void* a_handle) const
   {
@@ -41,14 +63,20 @@ struct CloseWinHandle {
   }
 };
 
-using File = std::unique_ptr<std::FILE, CloseFile>;
 using WinHandle = std::unique_ptr<void, CloseWinHandle>;
+#endif
 
 File makeScratch()
 {
+#ifdef _WIN32
   std::FILE* raw_file = nullptr;
   REQUIRE(tmpfile_s(&raw_file) == 0);
   return File(raw_file);
+#else
+  File file(std::tmpfile());
+  REQUIRE(file != nullptr);
+  return file;
+#endif
 }
 
 File makeInput(std::string_view a_bytes)
@@ -68,6 +96,27 @@ std::string readAll(std::FILE* a_file)
     bytes.push_back(static_cast<char>(byte));
   return bytes;
 }
+
+#ifndef _WIN32
+struct FailingInput {
+  std::string_view bytes;
+};
+
+int readThenFail(void* a_cookie, char* a_buffer, int a_count)
+{
+  auto& input = *static_cast<FailingInput*>(a_cookie);
+  if (input.bytes.empty())
+  {
+    errno = EIO;
+    return -1;
+  }
+  const auto k_count =
+      std::min(input.bytes.size(), static_cast<std::size_t>(a_count));
+  input.bytes.copy(a_buffer, k_count);
+  input.bytes.remove_prefix(k_count);
+  return static_cast<int>(k_count);
+}
+#endif
 
 void checkRecords(std::string_view a_input,
                   std::initializer_list<std::string_view> a_expected)
@@ -202,9 +251,14 @@ TEST_CASE("Malformed UTF-8 is a record rejection and later lines continue")
 
 TEST_CASE("Unreadable input is a fatal read error, not EOF")
 {
+#ifdef _WIN32
   std::FILE* raw_input = nullptr;
   REQUIRE(fopen_s(&raw_input, "NUL", "wb") == 0);
   const File k_input(raw_input);
+#else
+  const File k_input(std::fopen("/dev/null", "wb"));
+  REQUIRE(k_input != nullptr);
+#endif
   const File k_output = makeScratch();
   const File k_error = makeScratch();
   np::StandardStreams streams(k_input.get(), k_output.get(), k_error.get());
@@ -215,6 +269,7 @@ TEST_CASE("Unreadable input is a fatal read error, not EOF")
 
 TEST_CASE("A read failure discards bytes already collected for a record")
 {
+#ifdef _WIN32
   int descriptors[2] = {-1, -1};
   REQUIRE(_pipe(descriptors, 4096, _O_BINARY) == 0);
   std::FILE* raw_input = _fdopen(descriptors[0], "rb");
@@ -255,6 +310,29 @@ TEST_CASE("A read failure discards bytes already collected for a record")
   CHECK(cancelled);
   CHECK(k_close_result == 0);
   CHECK(failed.load());
+#else
+  FailingInput input_state;
+  input_state.bytes = "first\npartial";
+  // Darwin's public stdio.h exposes funopen through its internal _stdio.h.
+  // NOLINTBEGIN(misc-include-cleaner)
+  const File k_input(
+      funopen(&input_state, readThenFail, nullptr, nullptr, nullptr));
+  // NOLINTEND(misc-include-cleaner)
+  REQUIRE(k_input != nullptr);
+  const File k_output = makeScratch();
+  const File k_error = makeScratch();
+  np::StandardStreams streams(k_input.get(), k_output.get(), k_error.get());
+  auto first = streams.nextRecord();
+  REQUIRE(first.has_value());
+  REQUIRE(first->has_value());
+  CHECK(first->value().text == "first");
+  auto failure = streams.nextRecord();
+  REQUIRE(!failure.has_value());
+  CHECK(failure.error().reason == "standard input read failed");
+  auto again = streams.nextRecord();
+  REQUIRE(!again.has_value());
+  CHECK(again.error().reason == failure.error().reason);
+#endif
 }
 
 TEST_CASE("Writes retain UTF-8 and LF bytes and report delivery failure")
@@ -270,9 +348,13 @@ TEST_CASE("Writes retain UTF-8 and LF bytes and report delivery failure")
   CHECK(readAll(k_output.get()) == "漢字\n");
   CHECK(readAll(k_error.get()) == "проект\n");
 
+#ifdef _WIN32
   std::FILE* raw_read_only = nullptr;
   REQUIRE(fopen_s(&raw_read_only, "NUL", "rb") == 0);
   const File k_read_only(raw_read_only);
+#else
+  const File k_read_only(std::fopen("/dev/null", "rb"));
+#endif
   REQUIRE(k_read_only != nullptr);
   np::StandardStreams failed(k_input.get(), k_read_only.get(), k_error.get());
   auto delivery = failed.writeStdout("unwritable\n");
@@ -283,12 +365,23 @@ TEST_CASE("Writes retain UTF-8 and LF bytes and report delivery failure")
 TEST_CASE("A closed downstream pipe fails the checked flush")
 {
   int descriptors[2] = {-1, -1};
+#ifdef _WIN32
   REQUIRE(_pipe(descriptors, 4096, _O_BINARY) == 0);
   std::FILE* raw_output = _fdopen(descriptors[1], "wb");
+#else
+  REQUIRE(pipe(descriptors) == 0);
+  // Darwin's public stdio.h exposes fdopen through its internal _stdio.h.
+  // NOLINTNEXTLINE(misc-include-cleaner)
+  std::FILE* raw_output = fdopen(descriptors[1], "wb");
+#endif
   REQUIRE(raw_output != nullptr);
   const File k_output(raw_output);
   REQUIRE(std::setvbuf(k_output.get(), nullptr, _IOFBF, 4096) == 0);
+#ifdef _WIN32
   REQUIRE(_close(descriptors[0]) == 0);
+#else
+  REQUIRE(close(descriptors[0]) == 0);
+#endif
   const File k_input = makeInput("");
   const File k_error = makeScratch();
   np::StandardStreams streams(k_input.get(), k_output.get(), k_error.get());
@@ -304,11 +397,14 @@ TEST_CASE("Unbuffered writes preserve UTF-8 code point boundaries")
       "aé漢😀\n",
       "C:/Users/漢字/xy\n",
   };
+#ifdef _WIN32
   int case_number = 0;
+#endif
   for (const auto k_text : k_texts)
   {
     DYNAMIC_SECTION("record length " << k_text.size())
     {
+#ifdef _WIN32
       const std::wstring k_name = L"\\\\.\\pipe\\np-streams-" +
                                   std::to_wstring(GetCurrentProcessId()) +
                                   L"-" + std::to_wstring(case_number++);
@@ -356,8 +452,50 @@ TEST_CASE("Unbuffered writes preserve UTF-8 code point boundaries")
         }
       }
       CHECK(assembled == k_text);
+#else
+      int descriptors[2] = {-1, -1};
+      REQUIRE(pipe(descriptors) == 0);
+      // NOLINTNEXTLINE(misc-include-cleaner): fdopen is from Darwin stdio.h.
+      const File k_output(fdopen(descriptors[1], "wb"));
+      if (k_output == nullptr)
+        (void)close(descriptors[1]);
+      REQUIRE(k_output != nullptr);
+      REQUIRE(std::setvbuf(k_output.get(), nullptr, _IONBF, 0) == 0);
+      const File k_input = makeInput("");
+      const File k_error = makeScratch();
+      np::StandardStreams streams(k_input.get(), k_output.get(), k_error.get());
+      REQUIRE(streams.writeStdout(k_text).has_value());
+      std::array<char, 64> bytes {};
+      std::size_t count = 0;
+      while (count < k_text.size())
+      {
+        const auto k_received =
+            read(descriptors[0], bytes.data() + count, bytes.size() - count);
+        REQUIRE(k_received > 0);
+        count += static_cast<std::size_t>(k_received);
+      }
+      CHECK(std::string_view(bytes.data(), k_text.size()) == k_text);
+      REQUIRE(close(descriptors[0]) == 0);
+#endif
     }
   }
 }
+
+#ifndef _WIN32
+TEST_CASE("Native stream preparation uses EOF without changing signal policy")
+{
+  struct sigaction before {};
+  REQUIRE(sigaction(SIGPIPE, nullptr, &before) == 0);
+  REQUIRE(before.sa_handler == SIG_IGN);
+  const File k_input = makeInput("\x1A\n");
+  const File k_output = makeScratch();
+  REQUIRE(np::prepareInputStream(k_input.get()) ==
+          np::InputTermination::kEndOfStream);
+  REQUIRE(np::prepareOutputStream(k_output.get()).has_value());
+  struct sigaction after {};
+  REQUIRE(sigaction(SIGPIPE, nullptr, &after) == 0);
+  CHECK(after.sa_handler == before.sa_handler);
+}
+#endif
 
 // NOLINTEND(bugprone-unchecked-optional-access,readability-function-cognitive-complexity)

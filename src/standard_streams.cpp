@@ -1,8 +1,8 @@
 #include "standard_streams.h"
 
-#include <Windows.h>
-#include <fcntl.h>
-#include <io.h>
+#include "stream_failure.h"
+#include "stream_platform.h"
+#include "utf8.h"
 
 #include <cstddef>
 #include <cstdio>
@@ -13,95 +13,6 @@
 #include <utility>
 
 namespace np {
-namespace {
-
-bool isContinuation(unsigned char a_byte)
-{
-  return (a_byte & 0xC0U) == 0x80U;
-}
-
-struct Utf8Sequence {
-  std::size_t length;
-  unsigned int minimum_second = 0x80U;
-  unsigned int maximum_second = 0xBFU;
-};
-
-std::optional<Utf8Sequence> sequenceFor(unsigned char a_lead)
-{
-  if (a_lead >= 0xC2U && a_lead <= 0xDFU)
-    return Utf8Sequence {.length = 2};
-  if (a_lead >= 0xE0U && a_lead <= 0xEFU)
-  {
-    return Utf8Sequence {
-        .length = 3,
-        .minimum_second = a_lead == 0xE0U ? 0xA0U : 0x80U,
-        .maximum_second = a_lead == 0xEDU ? 0x9FU : 0xBFU,
-    };
-  }
-  if (a_lead >= 0xF0U && a_lead <= 0xF4U)
-  {
-    return Utf8Sequence {
-        .length = 4,
-        .minimum_second = a_lead == 0xF0U ? 0x90U : 0x80U,
-        .maximum_second = a_lead == 0xF4U ? 0x8FU : 0xBFU,
-    };
-  }
-  return std::nullopt;
-}
-
-bool isValidUtf8(std::string_view a_text)
-{
-  for (std::size_t index = 0; index < a_text.size();)
-  {
-    const auto k_lead = static_cast<unsigned char>(a_text.at(index));
-    if (k_lead < 0x80U)
-    {
-      ++index;
-      continue;
-    }
-
-    const auto k_sequence = sequenceFor(k_lead);
-    if (!k_sequence)
-      return false;
-
-    if (index + k_sequence->length > a_text.size())
-      return false;
-    const auto k_second = static_cast<unsigned char>(a_text.at(index + 1));
-    if (k_second < k_sequence->minimum_second ||
-        k_second > k_sequence->maximum_second)
-      return false;
-    for (std::size_t offset = 2; offset < k_sequence->length; ++offset)
-    {
-      if (!isContinuation(
-              static_cast<unsigned char>(a_text.at(index + offset))))
-        return false;
-    }
-    index += k_sequence->length;
-  }
-  return true;
-}
-
-std::expected<void, StreamFailure> setBinaryMode(std::FILE* a_stream)
-{
-  const int k_descriptor = _fileno(a_stream);
-  if (k_descriptor < 0 || _setmode(k_descriptor, _O_BINARY) == -1)
-    return std::unexpected(StreamFailure {"could not set binary stream mode"});
-  return {};
-}
-
-bool isConsole(std::FILE* a_stream)
-{
-  const int k_descriptor = _fileno(a_stream);
-  if (k_descriptor < 0)
-    return false;
-  // The CRT exposes the native HANDLE as an integer-valued descriptor.
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
-  auto* const k_handle = reinterpret_cast<HANDLE>(_get_osfhandle(k_descriptor));
-  DWORD mode = 0;
-  return GetConsoleMode(k_handle, &mode) != 0;
-}
-
-}  // namespace
 
 std::optional<StdinRecord> StandardStreams::finishRecord(std::string a_text,
                                                          bool a_terminated)
@@ -133,13 +44,14 @@ StandardStreams::nextRecord()
     return std::nullopt;
   if (input_state_ == InputState::kUnopened)
   {
-    input_is_console_ = isConsole(input_);
-    if (auto mode = setBinaryMode(input_); !mode)
+    auto termination = prepareInputStream(input_);
+    if (!termination)
     {
-      input_failure_ = std::move(mode.error());
+      input_failure_ = std::move(termination.error());
       input_state_ = InputState::kFailed;
       return std::unexpected(input_failure_);
     }
+    input_termination_ = *termination;
     input_state_ = InputState::kReady;
   }
 
@@ -167,7 +79,8 @@ StandardStreams::nextRecord()
 
     // A console sends Ctrl+Z followed by Enter as a line. Redirected 0x1A
     // remains ordinary input, including when it is the entire record.
-    if (input_is_console_ && (text == "\x1A\r" || text == "\x1A"))
+    if (input_termination_ == InputTermination::kConsoleCtrlZ &&
+        (text == "\x1A\r" || text == "\x1A"))
     {
       input_state_ = InputState::kFinished;
       return std::nullopt;
@@ -181,7 +94,7 @@ std::expected<void, StreamFailure> StandardStreams::write(
 {
   if (!a_mode_ready)
   {
-    if (auto mode = setBinaryMode(a_stream); !mode)
+    if (auto mode = prepareOutputStream(a_stream); !mode)
       return mode;
     a_mode_ready = true;
   }

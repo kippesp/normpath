@@ -112,6 +112,71 @@
       "cacheVariables": {
         "NP_ENABLE_ASAN": "ON"
       }
+    },
+    {
+      "name": "macos-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "environment": {
+        "DEVELOPER_DIR": "/Applications/Xcode.app/Contents/Developer"
+      },
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang++",
+        "CMAKE_MAKE_PROGRAM": "/opt/local/bin/ninja",
+        "CMAKE_OSX_SYSROOT": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "26.5"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    },
+    {
+      "name": "macos-debug",
+      "displayName": "macOS AppleClang Ninja Debug",
+      "inherits": "macos-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "macos-release",
+      "displayName": "macOS AppleClang Ninja Release",
+      "inherits": "macos-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "macos-tidy",
+      "displayName": "macOS AppleClang Ninja Debug with clang-tidy",
+      "inherits": "macos-debug",
+      "cacheVariables": {
+        "NP_ENABLE_TIDY": "ON",
+        "NP_CLANG_TIDY_EXECUTABLE": "$env{HOME}/usr/opt/llvm-23.1.1/bin/clang-tidy"
+      }
+    },
+    {
+      "name": "xcode",
+      "displayName": "macOS Xcode multi-config AppleClang",
+      "generator": "Xcode",
+      "binaryDir": "${sourceDir}/build/xcode",
+      "environment": {
+        "DEVELOPER_DIR": "/Applications/Xcode.app/Contents/Developer"
+      },
+      "cacheVariables": {
+        "CMAKE_OSX_SYSROOT": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "26.5"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
     }
   ],
   "buildPresets": [
@@ -213,6 +278,50 @@
       "targets": [
         "format-check"
       ]
+    },
+    {
+      "name": "macos-build-base",
+      "hidden": true,
+      "environment": {
+        "DEVELOPER_DIR": "/Applications/Xcode.app/Contents/Developer"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    },
+    {
+      "name": "macos-debug",
+      "displayName": "Build macos-debug",
+      "inherits": "macos-build-base",
+      "configurePreset": "macos-debug"
+    },
+    {
+      "name": "macos-release",
+      "displayName": "Build macos-release",
+      "inherits": "macos-build-base",
+      "configurePreset": "macos-release"
+    },
+    {
+      "name": "macos-tidy",
+      "displayName": "Build macos-tidy",
+      "inherits": "macos-build-base",
+      "configurePreset": "macos-tidy"
+    },
+    {
+      "name": "xcode-debug",
+      "displayName": "Build xcode-debug",
+      "inherits": "macos-build-base",
+      "configurePreset": "xcode",
+      "configuration": "Debug"
+    },
+    {
+      "name": "xcode-release",
+      "displayName": "Build xcode-release",
+      "inherits": "macos-build-base",
+      "configurePreset": "xcode",
+      "configuration": "Release"
     }
   ],
   "testPresets": [
@@ -299,6 +408,53 @@
       "inherits": "test-base",
       "configurePreset": "vs2026-asan",
       "configuration": "Debug"
+    },
+    {
+      "name": "macos-test-base",
+      "hidden": true,
+      "environment": {
+        "DEVELOPER_DIR": "/Applications/Xcode.app/Contents/Developer"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "macos-debug",
+      "displayName": "Test macos-debug",
+      "inherits": "macos-test-base",
+      "configurePreset": "macos-debug"
+    },
+    {
+      "name": "macos-release",
+      "displayName": "Test macos-release",
+      "inherits": "macos-test-base",
+      "configurePreset": "macos-release"
+    },
+    {
+      "name": "macos-tidy",
+      "displayName": "Test macos-tidy",
+      "inherits": "macos-test-base",
+      "configurePreset": "macos-tidy"
+    },
+    {
+      "name": "xcode-debug",
+      "displayName": "Test xcode-debug",
+      "inherits": "macos-test-base",
+      "configurePreset": "xcode",
+      "configuration": "Debug"
+    },
+    {
+      "name": "xcode-release",
+      "displayName": "Test xcode-release",
+      "inherits": "macos-test-base",
+      "configurePreset": "xcode",
+      "configuration": "Release"
     }
   ],
   "packagePresets": [
@@ -583,6 +739,96 @@
         {
           "type": "build",
           "name": "format-check"
+        }
+      ]
+    },
+    {
+      "name": "macos-debug",
+      "displayName": "Configure, build, and test macos-debug",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "macos-debug"
+        },
+        {
+          "type": "build",
+          "name": "macos-debug"
+        },
+        {
+          "type": "test",
+          "name": "macos-debug"
+        }
+      ]
+    },
+    {
+      "name": "macos-release",
+      "displayName": "Configure, build, and test macos-release",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "macos-release"
+        },
+        {
+          "type": "build",
+          "name": "macos-release"
+        },
+        {
+          "type": "test",
+          "name": "macos-release"
+        }
+      ]
+    },
+    {
+      "name": "macos-tidy",
+      "displayName": "Configure, build, and test macos-tidy",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "macos-tidy"
+        },
+        {
+          "type": "build",
+          "name": "macos-tidy"
+        },
+        {
+          "type": "test",
+          "name": "macos-tidy"
+        }
+      ]
+    },
+    {
+      "name": "xcode-debug",
+      "displayName": "Configure, build, and test xcode-debug",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "xcode"
+        },
+        {
+          "type": "build",
+          "name": "xcode-debug"
+        },
+        {
+          "type": "test",
+          "name": "xcode-debug"
+        }
+      ]
+    },
+    {
+      "name": "xcode-release",
+      "displayName": "Configure, build, and test xcode-release",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "xcode"
+        },
+        {
+          "type": "build",
+          "name": "xcode-release"
+        },
+        {
+          "type": "test",
+          "name": "xcode-release"
         }
       ]
     }

@@ -1,7 +1,15 @@
-# np — Path Normalizer for Windows
+# np — Path Normalizer for Windows and macOS
 
-`np` converts path spellings from coding agents or other operating systems to
-Windows form for use in cmd.exe or PowerShell.  It converts separators, expands
+`np` turns copied path text into a spelling you can use on your operating
+system. On macOS, it converts Windows network paths and remote file URLs to
+SMB URLs, decodes local file URLs, and preserves other path text. Its Mac
+output uses literal Bash quoting where needed; see [Using np on macOS](#using-np-on-macos).
+
+It converts text only: it does not check whether a destination exists, mount
+a share, contact a server, or execute its output.
+
+On Windows, `np` converts path spellings from coding agents or other operating
+systems for use in cmd.exe or PowerShell. It converts separators, expands
 a leading `~`, and translates drive spellings such as `/mnt/c/users/me` to
 `C:\users\me`.  It detects whether you ran it from cmd.exe or PowerShell and
 spells and quotes the result for that shell.
@@ -16,7 +24,7 @@ PS> np ~/mystuff/projects/cli_utils/normpath.git
 C:/Users/me/mystuff/projects/cli_utils/normpath.git
 ```
 
-`np` converts input text to Windows path text, reading `USERPROFILE` only to
+On Windows, `np` reads `USERPROFILE` only to
 expand a leading `~`.  It checks some lexical rules but never consults the
 filesystem or the current directory.  The output is not verified: it may still
 be invalid or refer to a location that does not exist.
@@ -27,9 +35,10 @@ form, quoting a path with spaces, and rejecting a drive-relative path">
 
 ## Getting Started
 
-`np.exe` runs on Windows 10 version 1903 or later, x64.  The examples below
-use cmd.exe unless the prompt is `PS>`; [Shell-Aware Output](#shell-aware-output)
-describes the PowerShell differences.
+`np.exe` runs on Windows 10 version 1903 or later, x64. The Windows examples
+use cmd.exe unless the prompt is `PS>`; [Windows Shell-Aware Output](#windows-shell-aware-output)
+describes the PowerShell differences. Native Mac builds have been tested on
+macOS 26.7.1, arm64; see [macOS build prerequisites](BUILDING.md#macos-builds).
 
 `np`, `np -h`, and `np --help` show the same usage and options.  `np --version`
 shows version information.  The seven-character Git revision has a `-dev`
@@ -38,12 +47,82 @@ build time. Git-ignored files do not count.
 
 ### Building and Testing
 
-The project uses C++23 and Windows x64 toolchains.  Follow [Building and
+The project uses C++23. Follow [Building and
 testing np](BUILDING.md) to build the executable and run the tests and
-development checks.  Then copy `np.exe` to a directory on your `PATH`.
+development checks. Then copy `np.exe` (Windows) or `np` (Mac) to a directory on your `PATH`.
 The executable is standalone; no installer is needed.
 
-## Converting Paths
+## Using np on macOS
+
+Pass copied paths in single quotes to preserve their backslashes and other
+shell characters. For example, in Bash:
+
+```sh
+np '\\windows-server\mnt\dir1\dir2'
+# smb://windows-server/mnt/dir1/dir2
+
+np 'file://server/My%20Share/dir'
+# smb://server/My%20Share/dir
+
+np 'file:///Users/me/My%20Documents'
+# '/Users/me/My Documents'
+```
+
+The shell parses your command before `np` receives it. Unquoted backslashes
+can disappear, and double quotes can collapse doubled backslashes. `np` does
+not reconstruct characters removed by the shell.
+
+| Input text received by np | Mac output |
+| --- | --- |
+| `\\other/share\My Folder` | `smb://other/share/My%20Folder` |
+| `file://localhost/Users/me/My%20Documents` | `'/Users/me/My Documents'` |
+| `file:///tmp/%2520` | `/tmp/%20` |
+| `smb://server/share/R&D` | `'smb://server/share/R&D'` |
+| `//server/share` | `//server/share` |
+| `/Users//me/../dir.` | `/Users//me/../dir.` |
+| `C:\Users\me` | `'C:\Users\me'` |
+| `~/My Documents` | `'~/My Documents'` |
+
+A UNC network path on Mac must begin with two backslashes; leading forward
+slashes do not identify one. Ordinary paths retain their case, repeated
+forward slashes, dot segments, tilde, and
+final periods. Windows drive text is preserved rather than mapped to a Mac
+directory. UNC conversion percent-encodes spaces, URL-significant filename
+bytes and non-ASCII UTF-8 bytes, including those in the server name;
+remote file and existing SMB URLs retain their existing escapes. Local file
+URLs decode once, including those with a case-insensitive `localhost` authority.
+
+Every accepted value uses the same Bash formatting: simple values stay bare;
+spaces, shell syntax, Unicode and control bytes cause single quoting. Embedded
+apostrophes use adjacent quoted segments, for example `'/tmp/O'\''Brien'`.
+This preserves one argument when parsed by Bash. zsh compatibility is not
+claimed. Finder's **Connect to Server** expects a URL value rather than Bash
+syntax, so remove the shell quoting when transferring a quoted URL there.
+
+Read UTF-8 paths from a file with `np - < paths.txt`, without adding quotes to
+the file contents. Arguments and `-` are processed in order; another `-` after
+stdin reaches EOF contributes no more paths. LF and CRLF terminate input
+records, and an initial UTF-8 BOM is removed. Run `np -` for interactive input;
+press **Ctrl+D** on an empty line to finish. If a line has not been submitted,
+Ctrl+D delivers that text first; press it again for EOF.
+
+Empty paths, malformed recognized URLs, network references without a share,
+NUL bytes, and local URL escapes decoding to invalid UTF-8 are rejected.
+Recognized file/SMB URL inputs require valid escapes and exclude credentials,
+ports, IPv6 literals, queries and fragments. Raw spaces, non-ASCII characters,
+backslashes and control bytes must be percent-encoded, including in local
+file URLs: use `file:///Users/me/My%20Documents`, not
+`file:///Users/me/My Documents`. A rejection reports its operand
+or stdin line, omits the input text, and allows later inputs to continue. [Exit Status](#exit-status)
+applies on both platforms.
+
+Accepted controls such as LF, CR and TAB remain part of ordinary or decoded
+local values. Each output has an appended LF; an embedded LF makes that
+argument span physical lines. Bash script round trips preserve those bytes,
+but pasting control bytes into an interactive terminal is not validated: the
+terminal and line editor can interpret them before Bash receives the argument.
+
+## Converting Paths on Windows
 
 Pass one or more paths as arguments.  `np` prints each converted path on its
 own line:
@@ -91,7 +170,7 @@ and quoting does not suppress cmd.exe variable expansion.
 If a path is rejected, `np` reports an error on stderr and continues with any
 remaining paths.
 
-## Shell-Aware Output
+## Windows Shell-Aware Output
 
 In PowerShell 7 and Windows PowerShell 5.1, `np` prints forward slashes.
 It adds single quotes where needed to preserve the path text and doubles
@@ -112,7 +191,7 @@ invoked from PowerShell.
 PowerShell cmdlets that take `-Path` treat `[` and `]` as wildcards; quoting
 does not change that.  For such names, pass the path with `-LiteralPath`.
 
-## Reading Paths from stdin
+## Reading Paths from stdin on Windows
 
 Use `-` to read one path per line from a UTF-8 text file.  Do not quote paths
 in the file.
@@ -149,7 +228,7 @@ characters in piped input.  PowerShell 7 already uses UTF-8.
 To enter paths interactively, run `np -`.  Press **Ctrl+Z**, then **Enter**,
 to end input.
 
-## Rejected Inputs
+## Rejected Inputs on Windows
 
 `np` rejects these path forms:
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "path_contracts.h"
+
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -7,10 +9,6 @@
 #include <string_view>
 
 namespace np {
-
-struct PathRejection {
-  std::string_view reason;
-};
 
 // Separator and quoting conventions for the shell that receives the result.
 enum class PathStyle : std::uint8_t { kCmd, kPowerShell };

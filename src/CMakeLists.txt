@@ -4,7 +4,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
   # Set before project() and dependencies so all Windows targets share the CRT.
   set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
-project(np VERSION 1.2.0 LANGUAGES CXX)
+project(np VERSION 1.3.0 LANGUAGES CXX)
 include(cmake/ToolchainReport.cmake)
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 set_property(GLOBAL PROPERTY PREDEFINED_TARGETS_FOLDER support/generated)

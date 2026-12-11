@@ -1,5 +1,4 @@
 # clang-format - v23.1.1 (Google delta)
-Language:        Cpp
 BasedOnStyle:  Google
 AccessModifierOffset: -2
 AlignConsecutiveBitFields:
@@ -34,6 +33,6 @@ SortIncludes:
 SpaceBeforeCpp11BracedList: true
 Standard:        Latest
 ---
-# git-clang-format includes JSON; this repository's formatter checks C++ only.
+# git-clang-format includes JSON; exclude it from source-format checks.
 Language:        Json
 DisableFormat:   true

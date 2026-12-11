@@ -65,6 +65,26 @@ xattr -d com.apple.quarantine np-v<version>/np
 
 Then copy the executable to a directory on your `PATH`.
 
+### Clipboard
+
+When stdout is a terminal, `np` copies the displayed paths to the system clipboard.
+Paste a single result to insert its full spelling, including shell quotes, without a
+trailing newline.  Only the exact value `NP_COPY_TO_CLIPBOARD=0` disables copying.
+Output redirected to a pipe or file skips the clipboard.  Redirecting stdin still
+allows copying when stdout is a terminal.
+
+For multiple results, `np` copies once at the end of the run, after EOF for `np -`.
+Results are separated by LF on macOS and CRLF on Windows.  A multiline paste into a shell
+can execute commands.  A macOS path can itself contain a literal newline.
+
+If some inputs are rejected, the clipboard receives the successful results in order.
+Help, version, empty input with no results, and an abort during traversal leave the
+clipboard alone.  A run that rejects every input also skips the copy.
+A failed clipboard write produces one warning on stderr and preserves the conversion
+status.  After a failed native write the clipboard contents are unspecified.
+When terminal stdout is inherited through SSH, the clipboard belongs to the host
+running `np`.
+
 ### Building and Testing
 
 The project uses C++23. Follow [Building and
@@ -280,4 +300,8 @@ security check.
 | 2      | Invocation aborted; takes precedence over 1                  |
 
 Aborts include usage errors (such as `np --` without paths), stream failures,
-and unexpected failures.
+and unexpected failures.  If an eligible run cannot retain the displayed text, or a displayed
+macOS path contains ill-formed UTF-8, `np` skips the copy and warns once on normal
+completion (status 0 or 1).  Failure to deliver that warning gives status 2.
+Identified exhaustion allocating separate native conversion storage after delivery
+also gives status 2.  On Windows this allocation precedes clipboard access.

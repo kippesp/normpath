@@ -121,6 +121,11 @@ std::expected<void, StreamFailure> StandardStreams::write(
   return {};
 }
 
+bool StandardStreams::stdoutIsTerminal() const noexcept
+{
+  return streamIsTerminal(output_);
+}
+
 std::expected<void, StreamFailure> StandardStreams::writeStdout(
     std::string_view a_text)
 {

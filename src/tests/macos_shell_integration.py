@@ -18,7 +18,7 @@ class MacShellTests(unittest.TestCase):
         result = subprocess.run(
             [BASH, "--noprofile", "--norc", "-c",
              r'''exec "$1" '\\windows-server\mnt\dir1\dir2' ''', "np-example", str(PRODUCT)],
-            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "NP_COPY_TO_CLIPBOARD": "0"},
             capture_output=True, timeout=5, check=False)
         self.assertEqual((result.returncode, result.stdout, result.stderr),
                          (0, b"smb://windows-server/mnt/dir1/dir2\n", b""))

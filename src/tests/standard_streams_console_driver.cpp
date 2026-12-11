@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdio>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -63,6 +64,15 @@ int runConsoleProbe()
 {
   if (const int k_setup_error = prepareConsole())
     return k_setup_error;
+  std::FILE* raw_input = nullptr;
+  if (tmpfile_s(&raw_input) != 0 || raw_input == nullptr)
+    return 33;
+  const std::unique_ptr<std::FILE, decltype(&std::fclose)> k_file_input(
+      raw_input, std::fclose);
+  const np::StandardStreams k_stdout_probe(k_file_input.get(), stdout, stderr);
+  if (!k_stdout_probe.stdoutIsTerminal())
+    return 34;
+
   np::StandardStreams streams(stdin, stdout, stderr);
   const auto k_record = streams.nextRecord();
   if (!k_record)

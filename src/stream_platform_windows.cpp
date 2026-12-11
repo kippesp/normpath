@@ -21,7 +21,9 @@ std::expected<void, StreamFailure> setBinaryMode(std::FILE* a_stream)
   return {};
 }
 
-bool isConsole(std::FILE* a_stream)
+}  // namespace
+
+bool streamIsTerminal(std::FILE* a_stream) noexcept
 {
   const int k_descriptor = _fileno(a_stream);
   if (k_descriptor < 0)
@@ -33,8 +35,6 @@ bool isConsole(std::FILE* a_stream)
   return GetConsoleMode(k_handle, &mode) != 0;
 }
 
-}  // namespace
-
 bool prepareProcess() noexcept
 {
   return true;
@@ -43,7 +43,7 @@ bool prepareProcess() noexcept
 std::expected<InputTermination, StreamFailure> prepareInputStream(
     std::FILE* a_stream)
 {
-  const bool k_console = isConsole(a_stream);
+  const bool k_console = streamIsTerminal(a_stream);
   if (auto mode = setBinaryMode(a_stream); !mode)
     return std::unexpected(std::move(mode.error()));
   return k_console ? InputTermination::kConsoleCtrlZ

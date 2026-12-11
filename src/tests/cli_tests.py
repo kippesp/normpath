@@ -21,6 +21,8 @@ HELP = (
     "Converts path spellings to Windows form. Run from PowerShell, np uses\n"
     "forward slashes and PowerShell quoting; otherwise, including cmd.exe,\n"
     "it uses backslashes and cmd.exe quoting.\n\n"
+    "When stdout is a terminal, np copies displayed results to the clipboard.\n"
+    "Only NP_COPY_TO_CLIPBOARD=0 disables copying.\n\n"
     "USAGE: np [options] [PATH...]\n\n"
     "ARGUMENTS:\n"
     "  PATH...    Paths to convert; - reads one path per line from stdin\n\n"

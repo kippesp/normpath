@@ -21,7 +21,7 @@ public:
 
 private:
 #ifdef _WIN32
-  PathStyle style_;
+  PathStyle style_ = PathStyle::kCmd;
 #endif
 };
 

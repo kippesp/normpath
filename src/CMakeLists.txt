@@ -65,21 +65,30 @@ endfunction()
 # Every configuration compiles the generated VERSIONINFO resource.
 if(WIN32)
   enable_language(RC)
+  set(_np_clipboard_sources clipboard_windows.cpp clipboard_windows_conversion.h)
+  set(_np_clipboard_library user32)
   set(_np_output_sources path_output_windows.cpp path_conversion.h
     path_conversion.cpp shell_detection.h shell_detection.cpp)
   set(_np_stream_platform_source stream_platform_windows.cpp)
 else()
+  enable_language(OBJCXX)
+  set(CMAKE_OBJCXX_STANDARD 23)
+  set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+  set(CMAKE_OBJCXX_EXTENSIONS OFF)
+  find_library(_np_clipboard_library AppKit REQUIRED)
+  set(_np_clipboard_sources clipboard_macos_private.h clipboard_macos.mm)
   set(_np_output_sources path_output_macos.cpp mac_path_conversion.h
     mac_path_conversion.cpp url_codec.h url_codec.cpp shell_literal.h
     shell_literal.cpp)
   set(_np_stream_platform_source stream_platform_macos.cpp)
 endif()
 
-set(_np_product_sources main.cpp application.h application.cpp
+set(_np_product_sources main.cpp application.h application.cpp clipboard.h ${_np_clipboard_sources}
   path_output.h path_contracts.h ${_np_output_sources}
   standard_streams.h standard_streams.cpp stream_failure.h stream_platform.h
   ${_np_stream_platform_source} utf8.h utf8.cpp)
 add_executable(np_exe ${_np_product_sources})
+target_link_libraries(np_exe PRIVATE "${_np_clipboard_library}")
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${_np_product_sources})
 set_target_properties(np_exe PROPERTIES OUTPUT_NAME np)
 np_apply_checks(np_exe)
@@ -110,7 +119,39 @@ if(BUILD_TESTING)
   endforeach()
 
   set(CMAKE_FOLDER support/tests)
+  function(np_add_clipboard_app_test target suite)
+    add_executable(${target} tests/clipboard_tests.cpp application.cpp
+      clipboard.h utf8.cpp ${ARGN})
+    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
+      "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    add_dependencies(${target} np_project_identity)
+    target_link_libraries(${target} PRIVATE Catch2::Catch2WithMain)
+    np_apply_checks(${target})
+    np_embed_manifest(${target})
+    add_test(NAME ${suite} COMMAND ${target})
+  endfunction()
+
+  np_add_clipboard_app_test(np_clipboard_tests clipboard_application ${_np_output_sources})
+  np_add_clipboard_app_test(np_clipboard_unexpected_tests clipboard_unexpected
+    tests/clipboard_throwing_converter.cpp)
+  target_compile_definitions(np_clipboard_unexpected_tests PRIVATE NP_TEST_THROWING_CONVERTER)
+
   if(WIN32)
+    add_executable(np_clipboard_windows_tests tests/clipboard_windows_tests.cpp
+      clipboard.h ${_np_clipboard_sources})
+    target_include_directories(np_clipboard_windows_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(np_clipboard_windows_tests PRIVATE Catch2::Catch2WithMain "${_np_clipboard_library}")
+    np_apply_checks(np_clipboard_windows_tests)
+    np_embed_manifest(np_clipboard_windows_tests)
+    add_test(NAME clipboard_windows COMMAND np_clipboard_windows_tests)
+
+    add_executable(np_clipboard_console_worker tests/clipboard_console_worker.cpp)
+    target_compile_definitions(np_clipboard_console_worker PRIVATE _WIN32_WINNT=0x0A00)
+    np_apply_checks(np_clipboard_console_worker)
+    np_embed_manifest(np_clipboard_console_worker)
+    set(_np_clipboard_script tests/clipboard_windows_integration.py)
+    set(_np_clipboard_args --exe "$<TARGET_FILE:np_exe>" --worker "$<TARGET_FILE:np_clipboard_console_worker>")
+
     add_executable(np_build_tests tests/build_contract_tests.cpp)
     target_link_libraries(np_build_tests PRIVATE Catch2::Catch2WithMain)
     np_apply_checks(np_build_tests)
@@ -177,6 +218,19 @@ if(BUILD_TESTING)
       --product "$<TARGET_FILE:np_exe>")
     set_tests_properties(cli_console PROPERTIES TIMEOUT 30)
   else()
+    add_executable(np_clipboard_macos_adapter_tests tests/clipboard_macos_adapter_tests.mm
+      clipboard.h ${_np_clipboard_sources})
+    target_include_directories(np_clipboard_macos_adapter_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(np_clipboard_macos_adapter_tests PRIVATE Catch2::Catch2WithMain "${_np_clipboard_library}")
+    np_apply_checks(np_clipboard_macos_adapter_tests)
+    add_test(NAME clipboard_macos_adapter COMMAND np_clipboard_macos_adapter_tests)
+
+    add_executable(np_clipboard_macos_readback tests/clipboard_macos_readback.mm)
+    target_link_libraries(np_clipboard_macos_readback PRIVATE "${_np_clipboard_library}")
+    np_apply_checks(np_clipboard_macos_readback)
+    set(_np_clipboard_script tests/macos_clipboard_integration.py)
+    set(_np_clipboard_args "$<TARGET_FILE:np_exe>" "$<TARGET_FILE:np_clipboard_macos_readback>")
+
     add_executable(np_url_codec_tests tests/url_codec_tests.cpp
       url_codec.h url_codec.cpp)
     target_include_directories(np_url_codec_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -257,8 +311,14 @@ if(BUILD_TESTING)
       --test "$<TARGET_FILE:np_stream_tests>"
       --test "$<TARGET_FILE:np_stream_console_driver>"
       --test "$<TARGET_FILE:np_shell_tests>"
-      --test "$<TARGET_FILE:np_shell_detection_driver>")
+      --test "$<TARGET_FILE:np_shell_detection_driver>"
+      --test "$<TARGET_FILE:np_clipboard_tests>" --test "$<TARGET_FILE:np_clipboard_unexpected_tests>"
+      --test "$<TARGET_FILE:np_clipboard_windows_tests>" --test "$<TARGET_FILE:np_clipboard_console_worker>")
   endif()
+  add_test(NAME clipboard_real COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/${_np_clipboard_script}" ${_np_clipboard_args})
+  set_tests_properties(clipboard_real PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
+
   add_test(NAME git_identity_refresh COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/build_contract.py" identity
     --source "${CMAKE_CURRENT_SOURCE_DIR}" --cmake "${CMAKE_COMMAND}"
@@ -272,6 +332,13 @@ if(BUILD_TESTING)
     --project-version "${PROJECT_VERSION}"
     --work "${CMAKE_CURRENT_BINARY_DIR}/identity-fixture-$<CONFIG>")
   set_tests_properties(git_identity_refresh PROPERTIES TIMEOUT 180)
+  if(WIN32)
+    set(_np_terminal_cli_test cli_console)
+  else()
+    set(_np_terminal_cli_test cli_streams)
+  endif()
+  set_tests_properties(cli cli_shells git_identity_refresh ${_np_terminal_cli_test}
+    PROPERTIES ENVIRONMENT "NP_COPY_TO_CLIPBOARD=0")
   if(WIN32 AND NP_ENABLE_COVERAGE)
     add_custom_target(coverage
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CollectCoverage.py"
@@ -284,6 +351,9 @@ if(BUILD_TESTING)
         --object "$<TARGET_FILE:np_stream_console_driver>"
         --object "$<TARGET_FILE:np_shell_tests>"
         --object "$<TARGET_FILE:np_shell_detection_driver>"
+        --object "$<TARGET_FILE:np_clipboard_tests>" --object "$<TARGET_FILE:np_clipboard_unexpected_tests>"
+        --object "$<TARGET_FILE:np_clipboard_windows_tests>" --object "$<TARGET_FILE:np_clipboard_console_worker>"
+        --source "${CMAKE_CURRENT_SOURCE_DIR}/clipboard_windows.cpp"
         --source "${CMAKE_CURRENT_SOURCE_DIR}/main.cpp"
         --source "${CMAKE_CURRENT_SOURCE_DIR}/application.cpp"
         --source "${CMAKE_CURRENT_SOURCE_DIR}/path_output_windows.cpp"
@@ -293,7 +363,9 @@ if(BUILD_TESTING)
         --source "${CMAKE_CURRENT_SOURCE_DIR}/utf8.cpp"
         --source "${CMAKE_CURRENT_SOURCE_DIR}/stream_platform_windows.cpp"
       DEPENDS np_exe np_build_tests np_path_tests np_stream_tests
-        np_stream_console_driver np_shell_tests np_shell_detection_driver VERBATIM)
+        np_stream_console_driver np_shell_tests np_shell_detection_driver
+        np_clipboard_tests np_clipboard_unexpected_tests np_clipboard_windows_tests
+        np_clipboard_console_worker VERBATIM)
     set_property(TARGET coverage PROPERTY FOLDER support/tools)
   endif()
   unset(CMAKE_FOLDER)

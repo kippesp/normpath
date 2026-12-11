@@ -18,6 +18,8 @@ HELP = (
     "Converts Windows network paths and remote file URLs to SMB URLs.\n"
     "Decodes local file URLs and preserves other path text. Output uses\n"
     "literal Bash quoting when needed.\n\n"
+    "When stdout is a terminal, np copies displayed results to the clipboard.\n"
+    "Only NP_COPY_TO_CLIPBOARD=0 disables copying.\n\n"
     "USAGE: np [options] [PATH...]\n\n"
     "ARGUMENTS:\n"
     "  PATH...    Paths to convert; - reads one path per line from stdin\n\n"

@@ -54,6 +54,29 @@ List the tests with `ctest --preset vs2022-debug -N`; run a subset with `-R`.
 The console tests are described in the
 [stream console test guide](src/tests/CONSOLE-TEST.md).
 
+## Clipboard tests
+
+Default CTest runs set `NP_COPY_TO_CLIPBOARD=0` for suites that launch np.  The
+application tests use a recording writer.  The `clipboard_real` test skips unless
+explicitly enabled.  Run it in a desktop session after the Debug build.  It **overwrites
+the session clipboard** and leaves its last test value there.
+
+From `src/` on macOS:
+
+```sh
+NP_TEST_REAL_CLIPBOARD=1 ctest --preset macos-debug -R '^clipboard_real$' --output-on-failure
+```
+
+In a Windows x64 developer command prompt, use a child shell to scope the opt-in:
+
+```bat
+cmd /d /c "set NP_TEST_REAL_CLIPBOARD=1&& ctest --preset vs2022-debug -R clipboard_real --output-on-failure"
+```
+
+A passing test on each desktop verifies the native text format, result separators,
+terminal eligibility, and preservation of a sentinel in runs that skip copying.
+Check that CTest reports the test as passed and executed.
+
 ## Additional Workflow Presets
 
 These workflows require additional tools on `PATH`. Clang builds still need
@@ -137,7 +160,7 @@ ctest --preset xcode-debug
 
 Open `src/build/xcode/np.xcodeproj` to work in Xcode. The command-line workflows
 above exercise that generator through `xcodebuild`; their CTest registration
-uses the executable for the selected configuration. The eight native CTest
+uses the executable for the selected configuration. The native CTest
 suites cover codec, quoting, conversion, shared streams, CLI byte fixtures
 (`cli`), Bash round trips (`cli_shells`), native terminal and failure cases
 (`cli_streams`), and Git identity refresh. Windows retains its own shell,
@@ -162,7 +185,7 @@ limit. Reads after child exit rely on these executables not starting
 descendants that inherit the output pipes.
 
 Run `cmake --workflow --preset macos-tidy` for analysis of shared and Mac-only
-C++ sources. This preset uses LLVM clang-tidy 23.1.1 at
+C++ and Objective-C++ sources.  This preset uses LLVM clang-tidy 23.1.1 at
 `$HOME/usr/opt/llvm-23.1.1/bin/clang-tidy` with the selected Apple headers and
 compiler resource directory. For formatting, put clang-format 23.1.1 on PATH
 and run `cmake --build build/macos-debug --target format-check` after configuring

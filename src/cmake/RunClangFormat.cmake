@@ -9,8 +9,8 @@ execute_process(
   OUTPUT_STRIP_TRAILING_WHITESPACE)
 message(STATUS "Using ${_format_version}")
 
-file(GLOB _sources "${SOURCE_DIR}/*.h" "${SOURCE_DIR}/*.cpp"
-     "${SOURCE_DIR}/tests/*.h" "${SOURCE_DIR}/tests/*.cpp")
+file(GLOB _sources "${SOURCE_DIR}/*.h" "${SOURCE_DIR}/*.cpp" "${SOURCE_DIR}/*.mm"
+     "${SOURCE_DIR}/tests/*.h" "${SOURCE_DIR}/tests/*.cpp" "${SOURCE_DIR}/tests/*.mm")
 execute_process(
   COMMAND "${_clang_format}" --dry-run --Werror ${_sources}
   RESULT_VARIABLE _format_result)

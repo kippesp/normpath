@@ -15,6 +15,7 @@
   #include <stdio.h>  // NOLINT(modernize-deprecated-headers): funopen is native.
   #include <sys/signal.h>
   #include <unistd.h>
+  #include <util.h>
 #endif
 
 #include <array>
@@ -389,6 +390,59 @@ TEST_CASE("A closed downstream pipe fails the checked flush")
   REQUIRE(!delivery.has_value());
   CHECK(delivery.error().reason == "standard stream flush failed");
 }
+
+TEST_CASE("File and pipe stdout are not terminals")
+{
+  const File k_input = makeInput("");
+  const File k_error = makeScratch();
+  const File k_file_output = makeScratch();
+  const np::StandardStreams k_file(k_input.get(), k_file_output.get(),
+                                   k_error.get());
+  CHECK_FALSE(k_file.stdoutIsTerminal());
+
+  int descriptors[2] = {-1, -1};
+#ifdef _WIN32
+  REQUIRE(_pipe(descriptors, 4096, _O_BINARY) == 0);
+  const File k_pipe_output(_fdopen(descriptors[1], "wb"));
+  if (k_pipe_output == nullptr)
+    (void)_close(descriptors[1]);
+  REQUIRE(_close(descriptors[0]) == 0);
+#else
+  REQUIRE(pipe(descriptors) == 0);
+  // NOLINTNEXTLINE(misc-include-cleaner): fdopen is from Darwin stdio.h.
+  const File k_pipe_output(fdopen(descriptors[1], "wb"));
+  if (k_pipe_output == nullptr)
+    (void)close(descriptors[1]);
+  REQUIRE(close(descriptors[0]) == 0);
+#endif
+  REQUIRE(k_pipe_output != nullptr);
+  const np::StandardStreams k_pipe(k_input.get(), k_pipe_output.get(),
+                                   k_error.get());
+  CHECK_FALSE(k_pipe.stdoutIsTerminal());
+}
+
+#ifndef _WIN32
+TEST_CASE("Terminal stdout remains eligible with file stdin")
+{
+  int master = -1;
+  int slave = -1;
+  REQUIRE(openpty(&master, &slave, nullptr, nullptr, nullptr) == 0);
+  // NOLINTBEGIN(misc-include-cleaner): fdopen is from Darwin stdio.h.
+  const File k_master(fdopen(master, "rb"));
+  const File k_output(fdopen(slave, "wb"));
+  // NOLINTEND(misc-include-cleaner)
+  if (k_master == nullptr)
+    (void)close(master);
+  if (k_output == nullptr)
+    (void)close(slave);
+  REQUIRE(k_master != nullptr);
+  REQUIRE(k_output != nullptr);
+  const File k_input = makeInput("");
+  const File k_error = makeScratch();
+  const np::StandardStreams k_pty(k_input.get(), k_output.get(), k_error.get());
+  CHECK(k_pty.stdoutIsTerminal());
+}
+#endif
 
 TEST_CASE("Unbuffered writes preserve UTF-8 code point boundaries")
 {

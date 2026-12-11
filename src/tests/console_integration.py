@@ -11,6 +11,7 @@ import sys
 import threading
 
 EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+CREATE_UNICODE_ENVIRONMENT = 0x00000400
 PSEUDOCONSOLE_ATTRIBUTE = 0x00020016
 WAIT_OBJECT_0 = 0
 WAIT_TIMEOUT = 258
@@ -37,6 +38,8 @@ EXIT_REASONS = {
     30: "borrowed CRT stdin was not a console handle",
     31: "borrowed CRT stdout was not a console handle",
     32: "borrowed CRT stderr was not a console handle",
+    33: "creating the redirected input file failed",
+    34: "the terminal query rejected real console stdout",
 }
 
 
@@ -83,6 +86,7 @@ def windows_api():
     ]
     api.CreatePseudoConsole.restype = ctypes.c_long
     api.ClosePseudoConsole.argtypes = [wintypes.HANDLE]
+    api.ClosePseudoConsole.restype = None
     api.InitializeProcThreadAttributeList.argtypes = [
         ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
         ctypes.POINTER(ctypes.c_size_t),
@@ -94,6 +98,7 @@ def windows_api():
     ]
     api.UpdateProcThreadAttribute.restype = wintypes.BOOL
     api.DeleteProcThreadAttributeList.argtypes = [ctypes.c_void_p]
+    api.DeleteProcThreadAttributeList.restype = None
     api.CreateProcessW.argtypes = [
         wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p,
         wintypes.BOOL, wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
@@ -146,7 +151,7 @@ def visible_bytes(payload):
     # ConPTY emits VT control sequences; compare the resulting visible text.
     payload = re.sub(rb"\x1b\[[0-9;]*H", b"\n", payload)
     payload = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", payload)
-    payload = re.sub(rb"\x1b\][^\x07]*(?:\x07|\x1b\\)", b"", payload)
+    payload = re.sub(rb"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", b"", payload)
     return payload
 
 
@@ -155,7 +160,13 @@ def terminal_lines(payload):
             if line]
 
 
-def run(driver, product=None):
+def run_conpty(arguments, *, cwd, env=None, trigger=None, on_trigger=None,
+               timeout_ms=10000):
+    """Run a child in a ConPTY and return its status and exact output bytes.
+
+    If supplied, on_trigger runs in the controlling thread after visible output
+    contains trigger.  It receives a function that sends console input.
+    """
     if os.name != "nt":
         raise RuntimeError("Windows ConPTY is required; console check unavailable")
     api = windows_api()
@@ -165,13 +176,32 @@ def run(driver, product=None):
     attributes_initialized = False
     attributes = None
     reader = None
-    read_done, ready = threading.Event(), threading.Event()
+    input_read = input_write = output_read = output_write = None
+    read_done, seen_trigger = threading.Event(), threading.Event()
     chunks, reader_errors = [], []
 
     def close_handle(handle):
-        if handle:
+        if handle in handles:
             api.CloseHandle(handle)
             handles.remove(handle)
+
+    def close_console():
+        nonlocal console
+        if not console:
+            return
+        close_handle(input_read)
+        close_handle(input_write)
+        close_handle(output_write)
+        if reader is None or not reader.is_alive():
+            close_handle(output_read)
+        # Before Windows 11 24H2, closing the ConPTY can wait for its output
+        # reader.  Keep the reader running and bound the wait for both threads.
+        closer = threading.Thread(target=api.ClosePseudoConsole, args=(console,), daemon=True)
+        closer.start()
+        console = wintypes.HANDLE()
+        closer.join(3)
+        if closer.is_alive():
+            raise RuntimeError("ClosePseudoConsole did not return in 3 seconds")
 
     def read_output(handle):
         try:
@@ -186,20 +216,24 @@ def run(driver, product=None):
                 if count.value == 0:
                     break
                 chunks.append(buffer.raw[:count.value])
-                if not ready.is_set() and b"READY" in visible_bytes(b"".join(chunks)):
-                    ready.set()
+                if (trigger is not None and not seen_trigger.is_set() and
+                        trigger in visible_bytes(b"".join(chunks))):
+                    seen_trigger.set()
         finally:
             read_done.set()
 
     try:
         input_read, input_write = create_pipe(api)
+        handles.extend((input_read, input_write))
         output_read, output_write = create_pipe(api)
-        handles.extend((input_read, input_write, output_read, output_write))
+        handles.extend((output_read, output_write))
         result = api.CreatePseudoConsole(Coord(120, 30), input_read, output_write,
                                          0, ctypes.byref(console))
         if result != 0:
             raise RuntimeError(
                 f"CreatePseudoConsole unavailable/failed: HRESULT 0x{result & 0xffffffff:08x}")
+        reader = threading.Thread(target=read_output, args=(output_read,), daemon=True)
+        reader.start()
 
         size = ctypes.c_size_t()
         api.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
@@ -215,77 +249,87 @@ def run(driver, product=None):
         startup = StartupInfoEx()
         startup.startup.size = ctypes.sizeof(startup)
         startup.attributes = ctypes.cast(attributes, ctypes.c_void_p)
-        arguments = ([str(driver), "--cli-console", str(product)] if product else
-                     [str(driver), "--console-probe"])
         command = ctypes.create_unicode_buffer(subprocess.list2cmdline(arguments))
-        checked(api.CreateProcessW(None, command, None, None, False,
-                                   EXTENDED_STARTUPINFO_PRESENT, None,
-                                   str(driver.parent), ctypes.byref(startup),
+        flags = EXTENDED_STARTUPINFO_PRESENT
+        environment = None
+        if env is not None:
+            flags |= CREATE_UNICODE_ENVIRONMENT
+            environment = ctypes.create_unicode_buffer("\0".join(
+                f"{name}={env[name]}" for name in sorted(env, key=str.upper)) + "\0")
+        checked(api.CreateProcessW(arguments[0], command, None, None, False,
+                                   flags, environment, str(cwd), ctypes.byref(startup),
                                    ctypes.byref(process)),
                 "CreateProcessW(pseudoconsole)")
         close_handle(input_read)
         close_handle(output_write)
-
-        reader = threading.Thread(target=read_output, args=(output_read,), daemon=True)
-        reader.start()
-        if not ready.wait(5):
+        if trigger is not None and not seen_trigger.wait(5):
             status = api.WaitForSingleObject(process.process, 0)
             code = wintypes.DWORD()
             if status == WAIT_OBJECT_0:
                 api.GetExitCodeProcess(process.process, ctypes.byref(code))
             raise RuntimeError(
-                f"driver did not announce READY in 5 seconds; wait={status}, "
+                f"console did not emit {trigger!r} in 5 seconds; wait={status}, "
                 f"exit={code.value}, output={ascii(b''.join(chunks))}")
-        # These bytes enter the console terminal channel, not redirected stdin.
-        write_all(api, input_write, "café\r".encode("utf-8"))
-        write_all(api, input_write, b"\x1a\r")
-        wait = api.WaitForSingleObject(process.process, 10000)
+        if on_trigger is not None:
+            on_trigger(lambda data: write_all(api, input_write, data))
+        wait = api.WaitForSingleObject(process.process, timeout_ms)
         if wait != WAIT_OBJECT_0:
-            raise RuntimeError(f"driver did not exit in 10 seconds (wait={wait})")
+            raise RuntimeError(f"console child did not exit in {timeout_ms} ms (wait={wait})")
         exit_code = wintypes.DWORD()
         checked(api.GetExitCodeProcess(process.process, ctypes.byref(exit_code)),
                 "GetExitCodeProcess")
-        close_handle(input_write)
-        api.ClosePseudoConsole(console)
-        console = wintypes.HANDLE()
+        close_console()
         if not read_done.wait(3):
             raise RuntimeError("pseudoconsole output did not close in 3 seconds")
         if reader_errors:
             raise RuntimeError("; ".join(reader_errors))
-        lines = terminal_lines(b"".join(chunks))
-        if exit_code.value:
-            reason = EXIT_REASONS.get(exit_code.value, "unrecognized driver failure")
-            raise RuntimeError(
-                f"driver exit {exit_code.value}: {reason}; lines={ascii(lines)}")
-        expected = (["READY", "café", "after\\x", "CLI_DONE"] if product else
-                    ["READY", "IN:café", "OUT:é漢😀", "ERR:ñ界🚀", "EOF2"])
-        if lines != expected:
-            raise RuntimeError(
-                f"console output differed: expected={ascii(expected)}, actual={ascii(lines)}, "
-                f"raw={ascii(b''.join(chunks))}")
-        if product:
-            print("np CLI in isolated UTF-8 pseudoconsole: café input, Ctrl+Z/Enter, "
-                  "ordered operands, persistent EOF, unchanged console code pages passed")
-        else:
-            print("isolated UTF-8 pseudoconsole: real console handles, UTF-8 input, "
-                  "Ctrl+Z/Enter, persistent EOF, stdout and stderr output passed")
+        return exit_code.value, b"".join(chunks)
     finally:
-        if process.process:
-            if api.WaitForSingleObject(process.process, 0) == WAIT_TIMEOUT:
+        try:
+            if process.process and api.WaitForSingleObject(process.process, 0) == WAIT_TIMEOUT:
                 api.TerminateProcess(process.process, 1)
                 api.WaitForSingleObject(process.process, 2000)
-        if console:
-            api.ClosePseudoConsole(console)
-        if reader:
-            read_done.wait(2)
-        for handle in handles:
-            api.CloseHandle(handle)
-        if attributes_initialized:
-            api.DeleteProcThreadAttributeList(attributes)
-        if process.thread:
-            api.CloseHandle(process.thread)
-        if process.process:
-            api.CloseHandle(process.process)
+            close_console()
+        finally:
+            if reader:
+                read_done.wait(2)
+            for handle in handles:
+                api.CloseHandle(handle)
+            if attributes_initialized:
+                api.DeleteProcThreadAttributeList(attributes)
+            if process.thread:
+                api.CloseHandle(process.thread)
+            if process.process:
+                api.CloseHandle(process.process)
+
+
+def run(driver, product=None):
+    arguments = ([str(driver), "--cli-console", str(product)] if product else
+                 [str(driver), "--console-probe"])
+
+    def send_input(send):
+        # These bytes enter the console terminal channel, not redirected stdin.
+        send("café\r".encode("utf-8"))
+        send(b"\x1a\r")
+
+    status, output = run_conpty(arguments, cwd=driver.parent, trigger=b"READY",
+                                on_trigger=send_input)
+    lines = terminal_lines(output)
+    if status:
+        reason = EXIT_REASONS.get(status, "unrecognized driver failure")
+        raise RuntimeError(f"driver exit {status}: {reason}; lines={ascii(lines)}")
+    expected = (["READY", "café", "after\\x", "CLI_DONE"] if product else
+                ["READY", "IN:café", "OUT:é漢😀", "ERR:ñ界🚀", "EOF2"])
+    if lines != expected:
+        raise RuntimeError(
+            f"console output differed: expected={ascii(expected)}, actual={ascii(lines)}, "
+            f"raw={ascii(output)}")
+    if product:
+        print("np CLI in isolated UTF-8 pseudoconsole: café input, Ctrl+Z/Enter, "
+              "ordered operands, persistent EOF, unchanged console code pages passed")
+    else:
+        print("isolated UTF-8 pseudoconsole: real console handles, UTF-8 input, "
+              "Ctrl+Z/Enter, persistent EOF, stdout and stderr output passed")
 
 
 def main():

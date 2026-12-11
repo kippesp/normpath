@@ -37,6 +37,7 @@ public:
   }
 
   std::expected<std::optional<StdinRecord>, StreamFailure> nextRecord();
+  [[nodiscard]] bool stdoutIsTerminal() const noexcept;
   std::expected<void, StreamFailure> writeStdout(std::string_view a_text);
   std::expected<void, StreamFailure> writeStderr(std::string_view a_text);
 
